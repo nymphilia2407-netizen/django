@@ -1,0 +1,62 @@
+from django.shortcuts import render
+import json
+from django.http import HttpRequest
+from django.contrib.auth import authenticate
+from django.contrib.auth.hashers import make_password
+
+from utils.utils_request import BAD_METHOD, request_failed, request_success
+from utils.utils_require import CheckRequire, require
+from utils.utils_jwt import generate_jwt_token
+from .models import User
+
+@CheckRequire
+def register(req: HttpRequest):
+    """用户注册"""
+    if req.method != "POST":
+        return BAD_METHOD
+    
+    body = json.loads(req.body.decode("utf-8"))
+    username = require(body, "username", "string")
+    password = require(body, "password", "string")
+    email = require(body, "email", "string")
+
+    # 检查用户名和邮箱是否已存在
+    if User.objects.filter(username=username).exists():
+        return request_failed(1001, "Username already exists")
+    if User.objects.filter(email=email).exists():
+        return request_failed(1002, "Email has been registered")
+
+    # 创建用户，密码必须哈希后存储
+    user = User.objects.create(
+        username=username,
+        password=make_password(password),
+        email=email
+    )
+    
+    return request_success({"message": "User created successfully"})
+
+
+@CheckRequire
+def login(req: HttpRequest):
+    """用户登录"""
+    if req.method != "POST":
+        return BAD_METHOD
+    
+    body = json.loads(req.body.decode("utf-8"))
+    email = require(body, "email", "string")
+    password = require(body, "password", "string")
+    
+    # 使用 Django 内置的 authenticate 进行验证
+    user = authenticate(req, username=email, password=password)
+    
+    if user:
+        # 验证成功，生成 JWT
+        token = generate_jwt_token(user.username)
+        return request_success({
+            "token": token,
+            "user_id": user.id,
+            "username": user.username
+        })
+    else:
+        # 验证失败
+        return request_failed(1003, "Invalid credentials", status_code=401)
