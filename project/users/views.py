@@ -6,7 +6,7 @@ from django.contrib.auth.hashers import make_password
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
-from utils.utils_jwt import generate_jwt_token
+from utils.utils_jwt import generate_jwt_token, check_jwt_token
 from .models import User
 
 @CheckRequire
@@ -51,12 +51,55 @@ def login(req: HttpRequest):
     
     if user:
         # 验证成功，生成 JWT
-        token = generate_jwt_token(user.username)
+        token = generate_jwt_token({"user_id": user.id, "username": user.username})
         return request_success({
             "token": token,
             "user_id": user.id,
-            "username": user.username
+            "username": user.username,
+            "avatar": user.avatar
         })
     else:
         # 验证失败
         return request_failed(1003, "Invalid credentials", status_code=401)
+
+@CheckRequire
+def user_profile(req: HttpRequest):
+    """获取或修改当前用户信息"""
+    
+    # 1. 检查 JWT
+    payload = check_jwt_token(req)
+    if payload is None:
+        return request_failed(2, "Invalid or expired JWT", status_code=401)
+    
+    try:
+        user = User.objects.get(id=payload['user_id'])
+    except User.DoesNotExist:
+        return request_failed(3, "Permission denied", status_code=403)
+
+    # 2. 根据请求方法分别处理
+    if req.method == "GET":
+        return request_success({
+            "user_id": user.id,
+            "username": user.username,
+            "email": user.email,
+            "avatar": user.avatar
+        })
+    
+    if req.method == "PUT":
+        body = json.loads(req.body.decode("utf-8"))
+        new_username = body.get("username")
+        new_avatar = body.get("avatar")
+
+        if new_username:
+            # 检查新用户名是否已存在（排除自己）
+            if User.objects.filter(username=new_username).exclude(id=user.id).exists():
+                return request_failed(1001, "Username already exists")
+            user.username = new_username
+        
+        if new_avatar is not None:
+            user.avatar = new_avatar
+            
+        user.save()
+        return request_success({"message": "Profile updated"})
+
+    return BAD_METHOD

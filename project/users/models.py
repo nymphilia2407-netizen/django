@@ -10,7 +10,8 @@ class User(AbstractUser):
     未来可在这里添加额外字段，如 avatar, bio 等。
     """
     # 邮箱字段对于即时通讯很重要，设为唯一
-    email = models.EmailField(unique=True)
+    email = models.EmailField(unique=True, verbose_name='邮箱')
+    avatar = models.TextField(blank=True, null=True, verbose_name='头像链接')
 
     # USERNAME_FIELD 指定用于登录的字段
     USERNAME_FIELD = 'email'
