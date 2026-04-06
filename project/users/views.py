@@ -52,7 +52,7 @@ def login(req: HttpRequest):
     if user:
         # 验证成功，生成 JWT
         token = generate_jwt_token({"user_id": user.id, "username": user.username})
-        return request_success({
+        return request_success(data={
             "token": token,
             "user_id": user.id,
             "username": user.username,
@@ -67,7 +67,11 @@ def user_profile(req: HttpRequest):
     """获取或修改当前用户信息"""
     
     # 1. 检查 JWT
-    payload = check_jwt_token(req)
+    auth_header = req.headers.get('Authorization')
+    if not auth_header:
+        return request_failed(2, "Authorization header missing", status_code=401)
+        
+    payload = check_jwt_token(auth_header)
     if payload is None:
         return request_failed(2, "Invalid or expired JWT", status_code=401)
     
@@ -78,7 +82,7 @@ def user_profile(req: HttpRequest):
 
     # 2. 根据请求方法分别处理
     if req.method == "GET":
-        return request_success({
+        return request_success(data={
             "user_id": user.id,
             "username": user.username,
             "email": user.email,
@@ -100,6 +104,6 @@ def user_profile(req: HttpRequest):
             user.avatar = new_avatar
             
         user.save()
-        return request_success({"message": "Profile updated"})
+        return request_success(data={"message": "Profile updated"})
 
     return BAD_METHOD

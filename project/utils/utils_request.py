@@ -8,11 +8,13 @@ def request_failed(code, info, status_code=400):
     }, status=status_code)
 
 
-def request_success(data={}):
+def request_success(data=None):
+    if data is None:
+        data = {}
     return JsonResponse({
         "code": 0,
         "info": "Succeed",
-        **data
+        "data": data
     })
 
 

@@ -27,7 +27,7 @@ def b64url_decode(s: str, decode_to_str=True):
         return base64.b64decode(s, altchars=ALT_CHARS)
 
 
-def generate_jwt_token(username: str):
+def generate_jwt_token(payload_data: dict):
     # * header
     header = {
         "alg": "HS256",
@@ -42,10 +42,7 @@ def generate_jwt_token(username: str):
     payload = {
         "iat": int(time.time()),
         "exp": int(time.time()) + EXPIRE_IN_SECONDS,
-        "data": {
-            "username": username
-            # And more data for your own usage
-        }
+        "data": payload_data
     }
     payload_str = json.dumps(payload, separators=(",", ":"))
     payload_b64 = b64url_encode(payload_str)
@@ -61,9 +58,17 @@ def generate_jwt_token(username: str):
 def check_jwt_token(token: str) -> Optional[dict]:
     # * Split token
     try:
-        header_b64, payload_b64, signature_b64 = token.split(".")
-    except:
-        return None
+        # 检查 token 是否是 "Bearer <token>" 格式
+        auth_scheme, token_str = token.split()
+        if auth_scheme.lower() != 'bearer':
+            return None
+        header_b64, payload_b64, signature_b64 = token_str.split(".")
+    except ValueError:
+        # 如果不是 "Bearer <token>" 格式，尝试直接分割
+        try:
+            header_b64, payload_b64, signature_b64 = token.split(".")
+        except ValueError:
+            return None
 
     payload_str = b64url_decode(payload_b64)
     
