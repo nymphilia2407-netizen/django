@@ -20,9 +20,7 @@ def register(req: HttpRequest):
     password = require(body, "password", "string")
     email = require(body, "email", "string")
 
-    # 检查用户名和邮箱是否已存在
-    if User.objects.filter(username=username).exists():
-        return request_failed(1001, "Username already exists")
+    # 检查邮箱是否已存在
     if User.objects.filter(email=email).exists():
         return request_failed(1002, "Email has been registered")
 
@@ -91,15 +89,16 @@ def user_profile(req: HttpRequest):
     
     if req.method == "PUT":
         body = json.loads(req.body.decode("utf-8"))
-        new_username = body.get("username")
+        user.username = body.get("username")
+        new_email = body.get("email")
         new_avatar = body.get("avatar")
 
-        if new_username:
-            # 检查新用户名是否已存在（排除自己）
-            if User.objects.filter(username=new_username).exclude(id=user.id).exists():
-                return request_failed(1001, "Username already exists")
-            user.username = new_username
-        
+        if new_email:
+            # 检查新邮箱是否已存在（排除自己）
+            if User.objects.filter(email=new_email).exclude(id=user.id).exists():
+                return request_failed(1001, "Email already exists")
+            user.email = new_email
+
         if new_avatar is not None:
             user.avatar = new_avatar
             

@@ -25,9 +25,10 @@
     "code": <error_code>,
     "info": "<error_message>"
 }
+
 ```
 
--   **通用错误码**:
+-  **通用错误码**:
     -   `code: -3`, `info: "Bad method"` (HTTP 状态码 `405`)
     -   `code: -2`, `info: "Invalid parameters"` (HTTP 状态码 `400`)
     -   `code: 2`, `info: "Invalid or expired JWT"` (HTTP 状态码 `401`)
@@ -44,25 +45,24 @@
 -   **描述**: 创建一个新用户。
 
 === "请求体"
-    ```json
+```json
     {
         "username": "newuser",
         "email": "user@example.com",
         "password": "a_strong_password"
     }
-    ```
+```
 
 === "成功响应 (201 Created)"
-    ```json
+```json
     {
         "code": 0,
         "info": "User created successfully"
     }
-    ```
+```
 
 === "错误响应"
     -   **400 Bad Request**:
-        -   `{"code": 1001, "info": "Username already exists"}`
         -   `{"code": 1002, "info": "Email has been registered"}`
         -   `{"code": -2, "info": "Invalid parameters"}`
     -   **405 Method Not Allowed**:
@@ -75,15 +75,15 @@
 -   **描述**: 用户登录并获取 JWT。
 
 === "请求体"
-    ```json
+```json
     {
         "email": "user@example.com",
         "password": "a_strong_password"
     }
-    ```
+```
 
 === "成功响应 (200 OK)"
-    ```json
+```json
     {
         "code": 0,
         "info": "Succeed",
@@ -93,7 +93,7 @@
             "username": "newuser"
         }
     }
-    ```
+```
 
 === "错误响应"
     -   **401 Unauthorized**:
@@ -111,7 +111,7 @@
 -   **描述**: 获取当前登录用户自己的详细信息。
 
 === "成功响应 (200 OK)"
-    ```json
+```json
     {
         "code": 0,
         "info": "Succeed",
@@ -122,7 +122,7 @@
             "avatar": "https://example.com/avatar.jpg"
         }
     }
-    ```
+```
 
 ### 3.2 修改当前用户信息
 
@@ -132,20 +132,21 @@
 -   **描述**: 更新当前登录用户的个人信息。
 
 === "请求体"
-    ```json
+```json
     {
         "username": "new_username",
+        "email": "new_email@example.com",
         "avatar": "https://example.com/new_avatar.jpg"
     }
-    ```
+```
 
 === "成功响应 (200 OK)"
-    ```json
+```json
     {
         "code": 0,
         "info": "Profile updated"
     }
-    ```
+```
 
 ---
 
@@ -159,7 +160,7 @@
 -   **描述**: 获取当前用户的所有好友列表。
 
 === "成功响应 (200 OK)"
-    ```json
+```json
     {
         "code": 0,
         "info": "Succeed",
@@ -176,7 +177,7 @@
             }
         ]
     }
-    ```
+```
 
 ---
 ## 5. 会话与消息模块 (WebSocket)
