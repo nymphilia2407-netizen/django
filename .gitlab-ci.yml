@@ -3,28 +3,33 @@ stages:
 
 sonar-scan:
   stage: scan
-  # 使用之前能拉取成功的镜像
   image: 
     name: sonarsource/sonar-scanner-cli:latest
     entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
-    # 核心修复：通过环境变量打破 Java 17/21 的模块限制，兼容老版本服务器
+    # 继续保留这个，防止 Java 版本不兼容
     SONAR_SCANNER_OPTS: "--add-opens java.base/java.lang=ALL-UNNAMED"
   script:
     - SUFFIX=$RANDOM
-    # 1. 下载课程专用扫描器（内网地址通常是通的）
-    - curl "http://api.spring26b.secoder.net/static/sonar-scanner.tar.gz" -s -o "/tmp/sonar-$SUFFIX.tar.gz"
+    # 1. 下载课程专用扫描器
+    - curl "http://api.spring26b.secoder.net/static/sonar-scanner.tar.gz" -s -o "./sonar-$SUFFIX.tar.gz"
     
-    # 2. 解压缩
-    - tar -xf "/tmp/sonar-$SUFFIX.tar.gz" -C /opt
+    # 2. 解压到当前项目目录 (./)，而不是 /opt
+    - mkdir -p ./custom-scanner
+    - tar -xf "./sonar-$SUFFIX.tar.gz" -C ./custom-scanner
     
-    # 3. 修改配置文件中的 URL
-    - sed -i 's/sonarqube.secoder.net/sonarqube.spring26b.secoder.net/g' /opt/sonar-scanner/conf/sonar-scanner.properties
-    - sed -i 's/api.secoder.net/api.spring26b.secoder.net/g' /opt/sonar-scanner/bin/sonar-scanner
+    # 3. 找到解压后的实际路径并修改配置
+    # 注意：压缩包解压后通常会带一个名为 sonar-scanner 的文件夹
+    - SCANNER_BIN=$(find ./custom-scanner -name sonar-scanner -type f | grep bin)
+    - CONF_PATH=$(find ./custom-scanner -name sonar-scanner.properties -type f)
     
-    # 4. 运行课程版扫描器
-    - /opt/sonar-scanner/bin/sonar-scanner 
+    - sed -i 's/sonarqube.secoder.net/sonarqube.spring26b.secoder.net/g' $CONF_PATH
+    - sed -i 's/api.secoder.net/api.spring26b.secoder.net/g' $SCANNER_BIN
+    
+    # 4. 运行解压出来的扫描器
+    - chmod +x $SCANNER_BIN
+    - $SCANNER_BIN 
         -Dsonar.projectKey=SPQR 
         -Dsonar.sources=project/ 
         -Dsonar.host.url=https://sonarqube.spring26b.secoder.net 
