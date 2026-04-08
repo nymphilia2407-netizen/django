@@ -16,6 +16,7 @@
 ├── 后端api.md          # 详细的 API 文档
 ├── 后端需求文档.md     # 后端需求分析文档
 └── README.md             # 本文档
+└── sonar-project.properties # SonarQube 项目配置文件
 ```
 每个模块下维护一份report方便开发。
 
