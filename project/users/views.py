@@ -3,12 +3,15 @@ import json
 from django.http import HttpRequest
 from django.contrib.auth import authenticate
 from django.contrib.auth.hashers import make_password
+from django.views.decorators.csrf import csrf_exempt
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
 from utils.utils_jwt import generate_jwt_token, check_jwt_token
 from .models import User
 
+# 注册、登录时不进行权限检查
+@csrf_exempt
 @CheckRequire
 def register(req: HttpRequest):
     """用户注册"""
@@ -33,7 +36,7 @@ def register(req: HttpRequest):
     
     return request_success({"message": "User created successfully"})
 
-
+@csrf_exempt
 @CheckRequire
 def login(req: HttpRequest):
     """用户登录"""
