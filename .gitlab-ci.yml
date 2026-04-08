@@ -1,26 +1,26 @@
-stages:
-  - scan
-
 sonar-scan:
   stage: scan
-  # 使用一个基础的轻量级镜像即可，因为我们要手动下载扫描器
-  image: openjdk:11-jre-slim
+  # 使用之前能拉取成功的镜像
+  image: 
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
+    # 核心修复：通过环境变量打破 Java 17/21 的模块限制，兼容老版本服务器
+    SONAR_SCANNER_OPTS: "--add-opens java.base/java.lang=ALL-UNNAMED"
   script:
     - SUFFIX=$RANDOM
-    # 1. 下载课程专用的扫描器包
-    - apt-get update && apt-get install -y curl tar
+    # 1. 下载课程专用扫描器（内网地址通常是通的）
     - curl "http://api.spring26b.secoder.net/static/sonar-scanner.tar.gz" -s -o "/tmp/sonar-$SUFFIX.tar.gz"
     
-    # 2. 解压到 /opt 目录
+    # 2. 解压缩
     - tar -xf "/tmp/sonar-$SUFFIX.tar.gz" -C /opt
     
-    # 3. 按照课程要求修改配置文件和启动脚本的 URL
+    # 3. 修改配置文件中的 URL
     - sed -i 's/sonarqube.secoder.net/sonarqube.spring26b.secoder.net/g' /opt/sonar-scanner/conf/sonar-scanner.properties
     - sed -i 's/api.secoder.net/api.spring26b.secoder.net/g' /opt/sonar-scanner/bin/sonar-scanner
     
-    # 4. 运行扫描 (通过 -D 传入你的项目特定参数)
+    # 4. 运行课程版扫描器
     - /opt/sonar-scanner/bin/sonar-scanner 
         -Dsonar.projectKey=SPQR 
         -Dsonar.sources=project/ 
