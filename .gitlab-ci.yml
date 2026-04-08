@@ -1,3 +1,6 @@
+stages:
+  - scan
+
 sonar-scan:
   stage: scan
   # 使用之前能拉取成功的镜像
