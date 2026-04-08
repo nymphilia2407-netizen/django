@@ -4,7 +4,8 @@ stages:
 sonar-scan:
   stage: scan
   image: 
-    name: sonarsource/sonar-scanner-cli:latest
+    # 使用 4.6 版本，它内置 Java 11，能兼容老服务器
+    name: sonarsource/sonar-scanner-cli:4.6
     entrypoint: [""]
   variables:
     SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"
@@ -14,11 +15,8 @@ sonar-scan:
     paths:
       - .sonar/cache
   script:
-    - >
-      sonar-scanner 
-      -Dsonar.projectKey=SPQR 
-      -Dsonar.sources=project/ 
-      -Dsonar.host.url=https://sonarqube.spring26b.secoder.net 
-      -Dsonar.login=$SONAR_TOKEN 
-      -Dsonar.python.version=3
-  allow_failure: true
+    - sonar-scanner 
+        -Dsonar.projectKey=SPQR 
+        -Dsonar.sources=project/ 
+        -Dsonar.host.url=https://sonarqube.spring26b.secoder.net 
+        -Dsonar.login=$SONAR_TOKEN
