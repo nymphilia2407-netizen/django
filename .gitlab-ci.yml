@@ -14,12 +14,11 @@ sonar-scan:
     paths:
       - .sonar/cache
   script:
-    # 注意：如果你的 sonar-project.properties 在根目录，可以直接运行
-    # 但由于代码在 project/ 下，建议在 properties 里指定路径或在这里指定
-    - sonar-scanner \
-        -Dsonar.projectKey=SPQR \
-        -Dsonar.sources=project/ \
-        -Dsonar.host.url=https://sonarqube.spring26b.secoder.net \
-        -Dsonar.login=$SONAR_TOKEN \
-        -Dsonar.python.version=3
+    - >
+      sonar-scanner 
+      -Dsonar.projectKey=SPQR 
+      -Dsonar.sources=project/ 
+      -Dsonar.host.url=https://sonarqube.spring26b.secoder.net 
+      -Dsonar.login=$SONAR_TOKEN 
+      -Dsonar.python.version=3
   allow_failure: true
