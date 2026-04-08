@@ -8,28 +8,23 @@ sonar-scan:
     entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
-    # 继续保留这个，防止 Java 版本不兼容
     SONAR_SCANNER_OPTS: "--add-opens java.base/java.lang=ALL-UNNAMED"
   script:
-    - SUFFIX=$RANDOM
     # 1. 下载课程专用扫描器
-    - curl "http://api.spring26b.secoder.net/static/sonar-scanner.tar.gz" -s -o "./sonar-$SUFFIX.tar.gz"
+    - curl "http://api.spring26b.secoder.net/static/sonar-scanner.tar.gz" -s -o "./sonar-scanner.tar.gz"
     
-    # 2. 解压到当前项目目录 (./)，而不是 /opt
-    - mkdir -p ./custom-scanner
-    - tar -xf "./sonar-$SUFFIX.tar.gz" -C ./custom-scanner
+    # 2. 解压到当前目录 (不新建 custom-scanner 目录，直接解压)
+    # 大多数 tar.gz 包解压后会自动生成一个名为 sonar-scanner 的文件夹
+    - tar -xf "./sonar-scanner.tar.gz"
     
-    # 3. 找到解压后的实际路径并修改配置
-    # 注意：压缩包解压后通常会带一个名为 sonar-scanner 的文件夹
-    - SCANNER_BIN=$(find ./custom-scanner -name sonar-scanner -type f | grep bin)
-    - CONF_PATH=$(find ./custom-scanner -name sonar-scanner.properties -type f)
-    
-    - sed -i 's/sonarqube.secoder.net/sonarqube.spring26b.secoder.net/g' $CONF_PATH
-    - sed -i 's/api.secoder.net/api.spring26b.secoder.net/g' $SCANNER_BIN
+    # 3. 直接通过相对路径操作（跳过 find 命令）
+    # 假设解压出来的目录名是 sonar-scanner
+    - sed -i 's/sonarqube.secoder.net/sonarqube.spring26b.secoder.net/g' ./sonar-scanner/conf/sonar-scanner.properties
+    - sed -i 's/api.secoder.net/api.spring26b.secoder.net/g' ./sonar-scanner/bin/sonar-scanner
     
     # 4. 运行解压出来的扫描器
-    - chmod +x $SCANNER_BIN
-    - $SCANNER_BIN 
+    - chmod +x ./sonar-scanner/bin/sonar-scanner
+    - ./sonar-scanner/bin/sonar-scanner 
         -Dsonar.projectKey=SPQR 
         -Dsonar.sources=project/ 
         -Dsonar.host.url=https://sonarqube.spring26b.secoder.net 
