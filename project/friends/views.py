@@ -2,7 +2,7 @@ from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST, require_GET
 from django.contrib.auth.models import User
-
+from django.db.models import Q
 from .services.friend_service import FriendService
 from .models import Friendship
 
@@ -141,8 +141,8 @@ def delete_friend(request):
         friendship = Friendship.objects.filter(
             status='accepted'
         ).filter(
-            (models.Q(from_user=request.user, to_user=other_user)) |
-            (models.Q(from_user=other_user, to_user=request.user))
+            Q(from_user=request.user, to_user=other_user) |
+            Q(from_user=other_user, to_user=request.user)
         ).first()
 
         if not friendship:
