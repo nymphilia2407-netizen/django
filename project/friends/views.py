@@ -7,7 +7,7 @@ from .services.friend_service import FriendService
 from .models import Friendship
 
 
-# 1️⃣ 发送好友请求
+# 发送好友请求
 @require_POST
 @login_required
 def send_friend_request(request):
@@ -27,7 +27,7 @@ def send_friend_request(request):
         return JsonResponse({'error': str(e)}, status=400)
 
 
-# 2️⃣ 接受好友请求
+# 接受好友请求
 @require_POST
 @login_required
 def accept_friend_request(request):
@@ -45,7 +45,7 @@ def accept_friend_request(request):
         return JsonResponse({'error': str(e)}, status=400)
 
 
-# 3️⃣ 拒绝好友请求
+# 拒绝好友请求
 @require_POST
 @login_required
 def reject_friend_request(request):
@@ -68,7 +68,7 @@ def reject_friend_request(request):
         return JsonResponse({'error': '请求不存在'}, status=404)
 
 
-# 4️⃣ 获取好友列表
+# 获取好友列表
 @require_GET
 @login_required
 def get_friend_list(request):
@@ -84,7 +84,7 @@ def get_friend_list(request):
     return JsonResponse({'friends': data})
 
 
-# 5️⃣ 获取收到的好友请求
+# 获取收到的好友请求
 @require_GET
 @login_required
 def get_received_requests(request):
@@ -105,7 +105,7 @@ def get_received_requests(request):
     return JsonResponse({'requests': data})
 
 
-# 6️⃣ 获取发送的好友请求
+# 获取发送的好友请求
 @require_GET
 @login_required
 def get_sent_requests(request):
@@ -126,7 +126,7 @@ def get_sent_requests(request):
     return JsonResponse({'requests': data})
 
 
-# 7️⃣ 删除好友（解除关系）
+# 删除好友（解除关系）
 @require_POST
 @login_required
 def delete_friend(request):
