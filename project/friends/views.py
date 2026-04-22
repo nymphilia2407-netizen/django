@@ -14,7 +14,7 @@ from .models import Friendship
 User = get_user_model()
 
 
-# 🔧 统一响应结构
+# 统一响应结构
 def success(data=None, info="Succeed", status=200):
     return JsonResponse({
         "code": 0,
