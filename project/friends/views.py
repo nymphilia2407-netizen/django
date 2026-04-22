@@ -1,15 +1,20 @@
 import json
 
 from django.http import JsonResponse
-from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods, require_GET
-from django.contrib.auth.models import User
-from .models import Friendship
+from django.contrib.auth import get_user_model
+
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import InvalidToken
 
 from .services.friend_service import FriendService
+from .models import Friendship
 
 
-# 统一响应格式
+User = get_user_model()
+
+
+# 🔧 统一响应结构
 def success(data=None, info="Succeed", status=200):
     return JsonResponse({
         "code": 0,
@@ -26,28 +31,61 @@ def error(info="Error", status=400):
     }, status=status)
 
 
+# JWT 认证装饰器
+def jwt_required(view_func):
+    """
+    功能：
+    - 从请求头中解析 JWT（JSON Web Token）
+    - 验证 token 合法性
+    - 将 user 注入 request.user
+
+    请求头格式：
+    Authorization: Bearer <token>
+    """
+
+    def wrapper(request, *args, **kwargs):
+        auth = JWTAuthentication()
+
+        try:
+            # authenticate 返回 (user, token) 或 None
+            user_auth_tuple = auth.authenticate(request)
+
+            if user_auth_tuple is None:
+                return error("Unauthorized", 401)
+
+            request.user, _ = user_auth_tuple
+
+        except InvalidToken:
+            return error("Invalid token", 401)
+
+        except Exception:
+            return error("Authentication failed", 401)
+
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
 # 获取好友列表
-# GET /api/friends
 @require_GET
-@login_required
+@jwt_required
 def get_friend_list(request):
     friends = FriendService.get_friends(request.user)
 
     data = [
         {
-            "user_id": user.id,
-            "username": user.username
+            "user_id": u.id,
+            "username": u.username
         }
-        for user in friends
+        for u in friends
     ]
 
     return success(data=data)
 
 
 # 发送好友请求
-# POST /api/friends/requests
 @require_http_methods(["POST"])
-@login_required
+@jwt_required
 def send_friend_request(request):
     try:
         body = json.loads(request.body)
@@ -66,16 +104,15 @@ def send_friend_request(request):
         return success(info="Friend request sent", status=202)
 
     except json.JSONDecodeError:
-        return error("无效的 JSON 数据", 400)
+        return error("无效 JSON", 400)
 
     except ValueError as e:
         return error(str(e), 400)
 
 
-# 获取收到的好友请求
-# GET /api/friends/requests
+# 获取收到的请求
 @require_GET
-@login_required
+@jwt_required
 def get_received_requests(request):
     requests = FriendService.get_received_requests(request.user)
 
@@ -94,26 +131,24 @@ def get_received_requests(request):
     return success(data=data)
 
 
-# 同意好友请求
-# POST /api/friends/requests/<request_id>/accept
+# 接受好友请求
 @require_http_methods(["POST"])
-@login_required
+@jwt_required
 def accept_friend_request(request, request_id):
     try:
         FriendService.accept_request(request_id, request.user)
         return success(info="Friend accepted")
 
-    except FriendService.DoesNotExist:
+    except Friendship.DoesNotExist:
         return error("请求不存在", 404)
 
     except ValueError as e:
         return error(str(e), 400)
 
 
-# 拒绝好友请求
-# POST /api/friends/requests/<request_id>/reject
+# ❌ 拒绝好友请求
 @require_http_methods(["POST"])
-@login_required
+@jwt_required
 def reject_friend_request(request, request_id):
     try:
         FriendService.reject_request(request_id, request.user)
@@ -124,9 +159,8 @@ def reject_friend_request(request, request_id):
 
 
 # 删除好友
-# DELETE /api/friends/<user_id>
 @require_http_methods(["DELETE"])
-@login_required
+@jwt_required
 def delete_friend(request, user_id):
     try:
         try:
