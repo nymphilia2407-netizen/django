@@ -1,76 +1,61 @@
 import json
+from django.http import HttpRequest
 
-from django.http import JsonResponse
-from django.views.decorators.http import require_http_methods, require_GET
+from utils.utils_request import BAD_METHOD, request_failed, request_success
+from utils.utils_require import CheckRequire, require
+from utils.utils_jwt import check_jwt_token
+
 from django.contrib.auth import get_user_model
-
-from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework_simplejwt.exceptions import InvalidToken
-
 from .services.friend_service import FriendService
-from .models import Friendship
-
 
 User = get_user_model()
-
-
-# 统一响应结构
-def success(data=None, info="Succeed", status=200):
-    return JsonResponse({
-        "code": 0,
-        "info": info,
-        "data": data
-    }, status=status)
-
-
-def error(info="Error", status=400):
-    return JsonResponse({
-        "code": 1,
-        "info": info,
-        "data": None
-    }, status=status)
 
 
 # JWT 认证装饰器
 def jwt_required(view_func):
     """
     功能：
-    - 从请求头中解析 JWT（JSON Web Token）
-    - 验证 token 合法性
+    - 从请求头获取 JWT（JSON Web Token）
+    - 校验 token
     - 将 user 注入 request.user
 
     请求头格式：
     Authorization: Bearer <token>
     """
 
-    def wrapper(request, *args, **kwargs):
-        auth = JWTAuthentication()
+    def wrapper(req: HttpRequest, *args, **kwargs):
+        auth_header = req.headers.get("Authorization")
+
+        if not auth_header:
+            return request_failed(2, "Authorization header missing", 401)
+
+        payload = check_jwt_token(auth_header)
+
+        if payload is None:
+            return request_failed(2, "Invalid or expired JWT", 401)
 
         try:
-            # authenticate 返回 (user, token) 或 None
-            user_auth_tuple = auth.authenticate(request)
+            user = User.objects.get(id=payload["user_id"])
+        except User.DoesNotExist:
+            return request_failed(3, "User not found", 403)
 
-            if user_auth_tuple is None:
-                return error("Unauthorized", 401)
+        # 注入 user
+        req.user = user
 
-            request.user, _ = user_auth_tuple
-
-        except InvalidToken:
-            return error("Invalid token", 401)
-
-        except Exception:
-            return error("Authentication failed", 401)
-
-        return view_func(request, *args, **kwargs)
+        return view_func(req, *args, **kwargs)
 
     return wrapper
 
 
 # 获取好友列表
-@require_GET
+@CheckRequire
 @jwt_required
-def get_friend_list(request):
-    friends = FriendService.get_friends(request.user)
+def get_friend_list(req: HttpRequest):
+
+    if req.method != "GET":
+        return BAD_METHOD
+
+    friends = FriendService.get_friends(req.user)
 
     data = [
         {
@@ -80,47 +65,49 @@ def get_friend_list(request):
         for u in friends
     ]
 
-    return success(data=data)
+    return request_success(data=data)
 
 
 # 发送好友请求
-@require_http_methods(["POST"])
+@CheckRequire
 @jwt_required
-def send_friend_request(request):
+def send_friend_request(req: HttpRequest):
+
+    if req.method != "POST":
+        return BAD_METHOD
+
+    body = json.loads(req.body.decode("utf-8"))
+
+    target_user_id = require(body, "target_user_id", "int")
+
     try:
-        body = json.loads(request.body)
-        target_user_id = body.get("target_user_id")
+        to_user = User.objects.get(id=target_user_id)
+    except User.DoesNotExist:
+        return request_failed(404, "User not found")
 
-        if not target_user_id:
-            return error("缺少 target_user_id", 400)
-
-        try:
-            to_user = User.objects.get(id=target_user_id)
-        except User.DoesNotExist:
-            return error("用户不存在", 404)
-
-        FriendService.send_request(request.user, to_user)
-
-        return success(info="Friend request sent", status=202)
-
-    except json.JSONDecodeError:
-        return error("无效 JSON", 400)
+    try:
+        FriendService.send_request(req.user, to_user)
+        return request_success(info="Friend request sent", status_code=202)
 
     except ValueError as e:
-        return error(str(e), 400)
+        return request_failed(400, str(e))
 
 
 # 获取收到的请求
-@require_GET
+@CheckRequire
 @jwt_required
-def get_received_requests(request):
-    requests = FriendService.get_received_requests(request.user)
+def get_received_requests(req: HttpRequest):
+
+    if req.method != "GET":
+        return BAD_METHOD
+
+    requests = FriendService.get_received_requests(req.user)
 
     data = [
         {
             "request_id": r.id,
             "from_user": {
-                "id": r.from_user.id,
+                "user_id": r.from_user.id,
                 "username": r.from_user.username
             },
             "created_at": r.created_at.isoformat()
@@ -128,49 +115,57 @@ def get_received_requests(request):
         for r in requests
     ]
 
-    return success(data=data)
+    return request_success(data=data)
 
 
 # 接受好友请求
-@require_http_methods(["POST"])
+@CheckRequire
 @jwt_required
-def accept_friend_request(request, request_id):
+def accept_friend_request(req: HttpRequest, request_id: int):
+
+    if req.method != "POST":
+        return BAD_METHOD
+
     try:
-        FriendService.accept_request(request_id, request.user)
-        return success(info="Friend accepted")
+        FriendService.accept_request(request_id, req.user)
+        return request_success(info="Friend accepted")
 
-    except Friendship.DoesNotExist:
-        return error("请求不存在", 404)
-
-    except ValueError as e:
-        return error(str(e), 400)
+    except Exception as e:
+        return request_failed(400, str(e))
 
 
-# ❌ 拒绝好友请求
-@require_http_methods(["POST"])
+# 拒绝好友请求
+@CheckRequire
 @jwt_required
-def reject_friend_request(request, request_id):
-    try:
-        FriendService.reject_request(request_id, request.user)
-        return success(info="Friend request rejected")
+def reject_friend_request(req: HttpRequest, request_id: int):
 
-    except ValueError as e:
-        return error(str(e), 400)
+    if req.method != "POST":
+        return BAD_METHOD
+
+    try:
+        FriendService.reject_request(request_id, req.user)
+        return request_success(info="Friend request rejected")
+
+    except Exception as e:
+        return request_failed(400, str(e))
 
 
 # 删除好友
-@require_http_methods(["DELETE"])
+@CheckRequire
 @jwt_required
-def delete_friend(request, user_id):
+def delete_friend(req: HttpRequest, user_id: int):
+
+    if req.method != "DELETE":
+        return BAD_METHOD
+
     try:
-        try:
-            other_user = User.objects.get(id=user_id)
-        except User.DoesNotExist:
-            return error("用户不存在", 404)
+        other_user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return request_failed(404, "User not found")
 
-        FriendService.delete_friend(request.user, other_user)
-
-        return JsonResponse({}, status=204)
+    try:
+        FriendService.delete_friend(req.user, other_user)
+        return request_success(info="Friend deleted")
 
     except ValueError as e:
-        return error(str(e), 400)
+        return request_failed(400, str(e))
