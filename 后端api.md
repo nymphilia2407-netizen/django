@@ -63,16 +63,15 @@
 
 === "错误响应"
     -   **400 Bad Request**:
+        -   `{"code": 1001, "info": "Username already exists"}`
         -   `{"code": 1002, "info": "Email has been registered"}`
         -   `{"code": -2, "info": "Invalid parameters"}`
-    -   **405 Method Not Allowed**:
-        -   `{"code": -3, "info": "Bad method"}`
 
 ### 2.2 用户登录
 
 -   **URL**: `/api/auth/login`
 -   **Method**: `POST`
--   **描述**: 用户登录并获取 JWT。
+-   **描述**: 用户登录并获取 JWT。登录后客户端应通过 WebSocket 同步离线消息。
 
 === "请求体"
 ```json
@@ -97,8 +96,8 @@
 
 === "错误响应"
     -   **401 Unauthorized**:
-        -   `{"code": 1003, "info": "Invalid credentials"}` (密码错误)
-        -   `{"code": 1005, "info": "Email does not exist"}` (邮箱不存在)
+        -   `{"code": 1003, "info": "Invalid credentials"}`
+        -   `{"code": 1005, "info": "Email does not exist"}`
 
 ### 2.3 用户登出
 
@@ -145,7 +144,7 @@
 -   **URL**: `/api/users/me`
 -   **Method**: `PUT`
 -   **鉴权**: `Authorization: Bearer <token>`
--   **描述**: 更新当前登录用户的个人信息。如果是修改密码需要提供旧密码进行验证。
+-   **描述**: 更新当前登录用户的个人信息。修改密码时必须提供旧密码进行验证。
 
 === "请求体"
 ```json
@@ -168,8 +167,6 @@
 === "错误响应"
     -   **400 Bad Request**:
         -   `{"code": 1004, "info": "Invalid old password"}`
-    -   **401 Unauthorized**:
-        -   `{"code": 2, "info": "Invalid or expired JWT"}`
 
 ### 3.3 注销当前用户
 
@@ -180,10 +177,6 @@
 
 === "成功响应 (204 No Content)"
     无返回体。
-
-=== "错误响应"
-    -   **401 Unauthorized**:
-        -   `{"code": 2, "info": "Invalid or expired JWT"}`
 
 ### 3.4 搜索用户
 
@@ -200,7 +193,8 @@
         "data": [
             {
                 "user_id": 2,
-                "username": "target_user"
+                "username": "target_user",
+                "avatar": "..."
             }
         ]
     }
@@ -228,12 +222,6 @@
                 "username": "friend1",
                 "avatar": "...",
                 "group_name": "家人"
-            },
-            {
-                "user_id": 3,
-                "username": "friend2",
-                "avatar": "...",
-                "group_name": "默认分组"
             }
         ]
     }
@@ -341,12 +329,50 @@
 
 -   **URL**: `/api/conversations/`
 -   **Method**: `GET`
+-   **鉴权**: `Authorization: Bearer <token>`
 -   **描述**: 获取私聊与群聊会话列表，包括未读计数、免打扰与置顶状态。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed",
+        "data": [
+            {
+                "conversation_id": 1,
+                "type": "private",
+                "name": "friend1",
+                "avatar": "...",
+                "last_message": {
+                    "content": "好的",
+                    "timestamp": "..."
+                },
+                "unread_count": 3,
+                "is_pinned": true,
+                "is_muted": false
+            },
+            {
+                "conversation_id": 2,
+                "type": "group",
+                "name": "技术交流群",
+                "avatar": "...",
+                "last_message": {
+                    "content": "收到！",
+                    "timestamp": "..."
+                },
+                "unread_count": 10,
+                "is_pinned": false,
+                "is_muted": false
+            }
+        ]
+    }
+```
 
 ### 5.2 修改会话设​置
 
 -   **URL**: `/api/conversations/<id>/settings`
 -   **Method**: `PUT`
+-   **鉴权**: `Authorization: Bearer <token>`
 -   **描述**: 允许用户设置在会话列表中将部分会话置顶显示，或设置消息免打扰。
 
 === "请求体"
@@ -357,17 +383,64 @@
     }
 ```
 
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed"
+    }
+```
+
 ### 5.3 获取聊天记录
 
--   **URL**: `/api/conversations/<id>/messages?start_time=2023&sender_id=2`
+-   **URL**: `/api/conversations/<id>/messages?start_time=...&sender_id=...&page=1&page_size=20`
 -   **Method**: `GET`
--   **描述**: 分页获取、通过时间/发送成员筛选历史消息。消息体内含 `reply_count` (被几条消息回复) 与 `reply_to_id`。
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 分页获取、通过时间/发送成员筛选历史消息。消息体内含 `reply_count` (被几条消息回复) 与 `reply_to` (回复的哪条消息)。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed",
+        "data": {
+            "messages": [
+                {
+                    "message_id": 123,
+                    "sender": { "user_id": 1, "username": "me", "avatar": "..." },
+                    "content": "Hello",
+                    "timestamp": "...",
+                    "reply_to": null,
+                    "reply_count": 1
+                },
+                {
+                    "message_id": 124,
+                    "sender": { "user_id": 2, "username": "friend1", "avatar": "..." },
+                    "content": "Hi, there!",
+                    "timestamp": "...",
+                    "reply_to": {
+                        "message_id": 123,
+                        "sender_username": "me",
+                        "content": "Hello"
+                    },
+                    "reply_count": 0
+                }
+            ],
+            "total_pages": 5,
+            "current_page": 1
+        }
+    }
+```
 
 ### 5.4 删除聊天记录
 
 -   **URL**: `/api/conversations/<id>/messages`
 -   **Method**: `DELETE`
--   **描述**: 删除当前用户在该会话下的聊天记录。
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 删除当前用户在该会话下的聊天记录（逻辑删除，对其他用户不可见）。
+
+=== "成功响应 (204 No Content)"
+    无返回体。
 
 ---
 
@@ -377,6 +450,7 @@
 
 -   **URL**: `/api/groups/`
 -   **Method**: `POST`
+-   **鉴权**: `Authorization: Bearer <token>`
 -   **描述**: 允许用户从好友列表中选取部分好友创建群聊。发起人默认成为 `owner`。
 
 === "请求体"
@@ -387,29 +461,119 @@
     }
 ```
 
+=== "成功响应 (201 Created)"
+```json
+    {
+        "code": 0,
+        "info": "Group created",
+        "data": {
+            "conversation_id": 3,
+            "group_name": "New Group"
+        }
+    }
+```
+
 ### 6.2 获取群详细信息与历史公告
 
 -   **URL**: `/api/groups/<id>`
 -   **Method**: `GET`
+-   **鉴权**: `Authorization: Bearer <token>`
 -   **描述**: 展示当前群的群聊名称、群成员列表及历史群公告等信息。
 
-### 6.3 邀请/移除群成员及权限管理
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed",
+        "data": {
+            "group_name": "New Group",
+            "members": [
+                { "user_id": 1, "username": "me", "role": "owner" },
+                { "user_id": 2, "username": "friend1", "role": "member" }
+            ],
+            "announcements": [
+                { "author_username": "me", "content": "欢迎大家", "created_at": "..." }
+            ]
+        }
+    }
+```
+
+### 6.3 成员管理
 
 -   **URL**: `/api/groups/<id>/members`
--   **Method**: `POST` (邀请/审核) 或 `DELETE` (移除) 或 `PUT` (设置管理员/转让群主)
--   **描述**: 包含成员邀请（需审核）、踢出（基于群员角色鉴权）、指定管理员。
+-   **描述**: 包含邀请好友、移除成员、设置管理员、转让群主等功能。
+
+#### 6.3.1 邀请好友入群
+
+-   **Method**: `POST`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **逻辑**: 普通成员可邀请，邀请后需群主/管理员审核。
+
+=== "请求体"
+```json
+    {
+        "user_ids": [5, 6]
+    }
+```
+
+#### 6.3.2 移除群成员
+
+-   **Method**: `DELETE`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **逻辑**: 群主可移除任何人，管理员可移除普通成员。
+
+=== "请求体"
+```json
+    {
+        "user_id": 5
+    }
+```
+
+#### 6.3.3 权限变更 (设置管理员/转让群主)
+
+-   **Method**: `PUT`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **逻辑**: 仅群主可操作。
+
+=== "请求体"
+```json
+    {
+        "user_id": 2,
+        "role": "admin" // or "owner"
+    }
+```
 
 ### 6.4 退出群聊
 
 -   **URL**: `/api/groups/<id>/members/me`
 -   **Method**: `DELETE`
+-   **鉴权**: `Authorization: Bearer <token>`
 -   **描述**: 群成员自由退出群聊。
+
+=== "成功响应 (204 No Content)"
+    无返回体。
 
 ### 6.5 发布群公告
 
 -   **URL**: `/api/groups/<id>/announcements`
 -   **Method**: `POST`
+-   **鉴权**: `Authorization: Bearer <token>`
 -   **描述**: 群主与群管理员发布全体公告。
+
+=== "请求体"
+```json
+    {
+        "content": "本周日团建活动！"
+    }
+```
+
+=== "成功响应 (201 Created)"
+```json
+    {
+        "code": 0,
+        "info": "Announcement published"
+    }
+```
 
 ---
 ## 7. 会话与消息模块 (WebSocket)
@@ -433,9 +597,10 @@
             "data": { 
                 "message_id": 123, 
                 "conversation_id": 10,
-                "sender": { "user_id": 2, "username": "friend1" },
+                "sender": { "user_id": 2, "username": "friend1", "avatar": "..." },
                 "content": "Hello", 
-                "timestamp": "2023-11-20T10:20:30Z" 
+                "timestamp": "2023-11-20T10:20:30Z",
+                "reply_to": null
             } 
         }
         ```
@@ -449,7 +614,7 @@
             "data": { 
                 "conversation_id": 10, 
                 "content": "这是一条新消息",
-                "reply_to_id": null 
+                "reply_to_id": 123 // or null
             } 
         }
         ```
@@ -463,4 +628,4 @@
             } 
         }
         ```
-        服务器接收到此消息后，将更新该用户在 `ConversationParticipant` 中的 `last_read_message_id`，并可能以此结算未读数
+        服务器接收到此消息后，将更新该用户在 `ConversationParticipant` 中的 `last_read_message_id`，并可能以此结算未读数。
