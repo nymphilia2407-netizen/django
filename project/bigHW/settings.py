@@ -45,7 +45,7 @@ INSTALLED_APPS = [
     'chat',
 ]
 
-ASGI_APPLICATION = "your_project.asgi.application"
+ASGI_APPLICATION = 'bigHW.asgi.application'
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',

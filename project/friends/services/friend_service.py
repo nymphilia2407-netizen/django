@@ -66,7 +66,7 @@ class FriendService:
 
         return friendship
 
-    # 3️⃣ 拒绝好友请求
+    # 拒绝好友请求
     @staticmethod
     def reject_request(request_id: int, user: User):
         friendship = Friendship.objects.get(
@@ -82,7 +82,7 @@ class FriendService:
 
         return friendship
 
-    # 4️⃣ 获取好友列表
+    # 获取好友列表
     @staticmethod
     def get_friends(user: User):
         friendships = Friendship.objects.filter(
@@ -99,7 +99,7 @@ class FriendService:
 
         return friends
 
-    # 5️⃣ 获取收到的请求
+    # 获取收到的请求
     @staticmethod
     def get_received_requests(user: User):
         return Friendship.objects.filter(
@@ -107,7 +107,7 @@ class FriendService:
             status='pending'
         ).select_related('from_user')
 
-    # 6️⃣ 获取发送的请求
+    # 获取发送的请求
     @staticmethod
     def get_sent_requests(user: User):
         return Friendship.objects.filter(
@@ -115,7 +115,7 @@ class FriendService:
             status='pending'
         ).select_related('to_user')
 
-    # 7️⃣ 删除好友
+    # 删除好友
     @staticmethod
     def delete_friend(user: User, other_user: User):
         friendship = Friendship.objects.filter(
@@ -132,7 +132,7 @@ class FriendService:
 
         return True
 
-    # 8️⃣ 判断是否为好友（常用工具函数）
+    # 判断是否为好友（常用工具函数）
     @staticmethod
     def are_friends(user1: User, user2: User) -> bool:
         return Friendship.objects.filter(
