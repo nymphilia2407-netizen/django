@@ -89,16 +89,15 @@ sonar-scan:
 
 migrate:
   stage: migrate
-  image: docker:24.0.5  
-  services:
-    - docker:dind  
-  variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
+  image: registry.spring26b.secoder.net/tool/deployer   # 使用与 build/deploy 相同的镜像
   before_script:
+    # 登录 Docker Registry（deployer 镜像可能已缓存登录，但为安全显式执行）
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
   script:
+    # 拉取刚构建的镜像
     - docker pull $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG
+    # 运行迁移，通过环境变量传入数据库连接
+    # 注意：如果 deployer 镜像中没有 python 环境，我们仍需通过容器运行 migrate 命令
     - docker run --rm 
         -e DATABASE_URL="$DATABASE_URL" 
         $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG 
@@ -106,7 +105,7 @@ migrate:
   only:
     - container-settings
   needs:
-    - build          
+    - build
   allow_failure: false
 
 deploy:
