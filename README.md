@@ -74,7 +74,7 @@
     python3 manage.py runserver
     ```
 
-    服务将默认运行在 `http://127.0.0.1:8000/`。
+    服务将默认运行在 `http://127.0.0.1:80/`。
 
 ## 运行测试
 
@@ -92,5 +92,5 @@ python3 manage.py test users
 docker compose up --build
 ```
 
-容器会先执行数据库迁移，然后通过 Daphne 启动 ASGI 服务，默认监听 `http://127.0.0.1:8000/`。
+容器会先执行数据库迁移，然后通过 Daphne 启动 ASGI 服务，默认监听 `http://127.0.0.1:80/`。
 
