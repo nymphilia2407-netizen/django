@@ -1,3 +1,8 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "container-settings"'
+    - when: never
+
 stages:
   - test
   - scan

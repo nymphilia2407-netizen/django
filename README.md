@@ -84,3 +84,13 @@
 python3 manage.py test users
 ```
 
+## Docker 启动
+
+如果你想用容器运行后端，可以在 `django/` 目录下执行：
+
+```bash
+docker compose up --build
+```
+
+容器会先执行数据库迁移，然后通过 Daphne 启动 ASGI 服务，默认监听 `http://127.0.0.1:8000/`。
+

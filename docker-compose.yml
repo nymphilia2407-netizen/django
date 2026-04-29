@@ -1,0 +1,13 @@
+services:
+  backend:
+    build:
+      context: ./project
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./project:/app
+      - sqlite-data:/app/db.sqlite3
+    command: sh -c "python manage.py migrate && daphne -b 0.0.0.0 -p 8000 bigHW.asgi:application"
+
+volumes:
+  sqlite-data:
