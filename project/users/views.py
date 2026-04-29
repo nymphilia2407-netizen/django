@@ -49,17 +49,19 @@ def login(req: HttpRequest):
     # 假设使用邮箱登录，此时若使用默认 authenticate 可能需要修改 Backend 或者自行校验
     user = User.objects.filter(email=email).first()
     
-    if user and user.check_password(password):
-        # 验证成功，生成 JWT
-        token = generate_jwt_token({"user_id": user.id, "username": user.username})
-        return request_success(data={
-            "token": token,
-            "user_id": user.id,
-            "username": user.username
-        })
-    else:
-        # 验证失败
+    if not user:
+        return request_failed(1005, "Email does not exist", status_code=401)
+        
+    if not user.check_password(password):
         return request_failed(1003, "Invalid credentials", status_code=401)
+        
+    # 验证成功，生成 JWT
+    token = generate_jwt_token({"user_id": user.id, "username": user.username})
+    return request_success(data={
+        "token": token,
+        "user_id": user.id,
+        "username": user.username
+    })
 
 @csrf_exempt
 @CheckRequire
