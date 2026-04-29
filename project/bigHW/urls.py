@@ -15,8 +15,14 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
+from django.http import HttpResponse  # <-- 新导入
+
+# 健康检查视图
+def health_check(request):        # <-- 新增的函数
+    return HttpResponse("OK")
 
 urlpatterns = [
+    path('health/', health_check),
     path('admin/', admin.site.urls),
     path('api/auth/', include('users.urls')),
     path('api/users/', include('users.urls')),
