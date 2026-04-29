@@ -171,4 +171,5 @@ class UserAuthAPITestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         resp_json = response.json()
         self.assertEqual(resp_json['code'], 0)
-        user_names = [user['username'] for user
+        user_names = [user['username'] for user in resp_json['data']]
+        self.assertIn('existinguser', user_names)
