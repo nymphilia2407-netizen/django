@@ -2,6 +2,15 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path('send/', views.send_message),
-    path('messages/<int:room_id>/', views.get_messages),
+    # 会话与历史消息模块
+    path('conversations/', views.conversation_list),
+    path('conversations/<int:conv_id>/settings', views.conversation_settings),
+    path('conversations/<int:conv_id>/messages', views.conversation_messages),
+
+    # 群聊管理模块
+    path('groups/', views.group_manage),
+    path('groups/<int:group_id>', views.group_detail),
+    path('groups/<int:group_id>/members', views.group_members),
+    path('groups/<int:group_id>/members/me', views.group_quit),
+    path('groups/<int:group_id>/announcements', views.group_announcements),
 ]

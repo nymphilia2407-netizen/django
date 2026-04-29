@@ -1,47 +1,36 @@
 from django.db import models
 from django.conf import settings
 
-
-class ChatRoom(models.Model):
-    # 用户关系（直接用 settings.AUTH_USER_MODEL，不要中间变量）
-    users = models.ManyToManyField(
-        settings.AUTH_USER_MODEL,
-        related_name="chatrooms"
-    )
-
-    # 创建时间
+class Conversation(models.Model):
+    """会话表，可以是私聊或群聊"""
+    TYPE_CHOICES = (('private', 'Private'), ('group', 'Group'))
+    type = models.CharField(max_length=10, choices=TYPE_CHOICES, default='private')
+    name = models.CharField(max_length=100, blank=True) # 群聊名称
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
-    # 是否群聊
-    is_group = models.BooleanField(default=False)
-
-    def __str__(self):
-        return f"ChatRoom {self.id}"
-
+class ConversationParticipant(models.Model):
+    """会话参与者"""
+    ROLE_CHOICES = (('owner', 'Owner'), ('admin', 'Admin'), ('member', 'Member'))
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='member') # 群聊角色
+    is_muted = models.BooleanField(default=False) # 消息免打扰
+    is_pinned = models.BooleanField(default=False) # 置顶
+    last_read_message_id = models.BigIntegerField(null=True, blank=True)
+    joined_at = models.DateTimeField(auto_now_add=True)
 
 class Message(models.Model):
-    # 所属聊天室
-    room = models.ForeignKey(
-        ChatRoom,
-        on_delete=models.CASCADE,
-        related_name="messages"
-    )
-
-    # 发送者
-    sender = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="sent_messages"
-    )
-
-    # 内容
+    """消息表"""
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE)
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     content = models.TextField()
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    reply_to = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replies') # 回复功能关联
 
-    # 时间
+class GroupAnnouncement(models.Model):
+    """群公告表"""
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
-
-    # 是否已读
-    is_read = models.BooleanField(default=False)
-
-    def __str__(self):
-        return f"Message {self.id} from {self.sender}"

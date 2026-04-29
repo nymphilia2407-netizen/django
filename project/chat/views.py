@@ -1,94 +1,71 @@
-from django.http import JsonResponse
+import json
+from django.http import HttpRequest
 from django.views.decorators.csrf import csrf_exempt
-from django.shortcuts import get_object_or_404
-from .models import ChatRoom, Message
 
-# 发送消息
+from utils.utils_request import BAD_METHOD, request_failed, request_success
+from utils.utils_require import CheckRequire, require
+
 @csrf_exempt
-def send_message(request):
-    # 方法校验
-    if request.method != 'POST':
-        return JsonResponse({"error": "method not allowed"}, status=405)
+def conversation_list(req: HttpRequest):
+    if req.method == "GET":
+        # TODO: 获取私聊与群聊会话列表（包括未读数）
+        return request_success(data=[])
+    return BAD_METHOD
 
-    # 登录校验
-    if not request.user.is_authenticated:
-        return JsonResponse({"error": "login required"}, status=401)
+@csrf_exempt
+def conversation_settings(req: HttpRequest, conv_id: int):
+    if req.method == "PUT":
+        # TODO: 设置会话免打扰、置顶
+        return request_success()
+    return BAD_METHOD
 
-    user = request.user
-    room_id = request.POST.get('room_id')
-    content = request.POST.get('content')
+@csrf_exempt
+def conversation_messages(req: HttpRequest, conv_id: int):
+    if req.method == "GET":
+        # TODO: 分页、筛选获取历史聊天记录
+        return request_success(data=[])
+    elif req.method == "DELETE":
+        # TODO: 删除会话下的用户聊天记录
+        return request_success()
+    return BAD_METHOD
 
-    # 参数校验
-    if not room_id or not content:
-        return JsonResponse({"error": "missing parameters"}, status=400)
+@csrf_exempt
+def group_manage(req: HttpRequest):
+    if req.method == "POST":
+        # TODO: 创建群聊
+        return request_success()
+    return BAD_METHOD
 
-    # 获取房间
-    room = get_object_or_404(ChatRoom, id=room_id)
+@csrf_exempt
+def group_detail(req: HttpRequest, group_id: int):
+    if req.method == "GET":
+        # TODO: 获取群基本信息
+        return request_success(data={})
+    return BAD_METHOD
 
-    # 权限校验
-    if not room.users.filter(id=user.id).exists():
-        return JsonResponse({"error": "not allowed"}, status=403)
+@csrf_exempt
+def group_members(req: HttpRequest, group_id: int):
+    if req.method == "POST":
+        # TODO: 邀请群成员
+        return request_success()
+    elif req.method == "PUT":
+        # TODO: 设置成员角色
+        return request_success()
+    elif req.method == "DELETE":
+        # TODO: 踢出群成员
+        return request_success()
+    return BAD_METHOD
 
-    # 创建消息
-    message = Message.objects.create(
-        room=room,
-        sender=user,
-        content=content
-    )
+@csrf_exempt
+def group_quit(req: HttpRequest, group_id: int):
+    if req.method == "DELETE":
+        # TODO: 退出群聊
+        return request_success()
+    return BAD_METHOD
 
-    return JsonResponse({
-        "message": "Message sent",
-        "data": {
-            "id": message.id,
-            "sender": user.username,
-            "content": message.content,
-            "time": message.timestamp.strftime("%Y-%m-%d %H:%M:%S")
-        }
-    })
-
-# 获取聊天记录
-def get_messages(request, room_id):
-    # 方法校验
-    if request.method != 'GET':
-        return JsonResponse({"error": "method not allowed"}, status=405)
-
-    # 登录校验
-    if not request.user.is_authenticated:
-        return JsonResponse({"error": "login required"}, status=401)
-
-    user = request.user
-
-    # 获取房间
-    room = get_object_or_404(ChatRoom, id=room_id)
-
-    # 权限校验
-    if not room.users.filter(id=user.id).exists():
-        return JsonResponse({"error": "not allowed"}, status=403)
-
-    # 分页参数（防止数据过大）
-    try:
-        limit = int(request.GET.get('limit', 20))
-        offset = int(request.GET.get('offset', 0))
-    except ValueError:
-        return JsonResponse({"error": "invalid pagination params"}, status=400)
-
-    # 查询消息（最新在前）
-    messages = Message.objects.filter(room=room)\
-        .order_by('-timestamp')[offset:offset + limit]
-
-    # 格式化数据
-    data = [
-        {
-            "id": m.id,
-            "sender": m.sender.username,
-            "content": m.content,
-            "time": m.timestamp.strftime("%Y-%m-%d %H:%M:%S")
-        }
-        for m in messages
-    ]
-
-    return JsonResponse({
-        "room_id": room.id,
-        "count": len(data),
-        "messages": data
-    })
+@csrf_exempt
+def group_announcements(req: HttpRequest, group_id: int):
+    if req.method == "POST":
+        # TODO: 发布群公告
+        return request_success()
+    return BAD_METHOD
