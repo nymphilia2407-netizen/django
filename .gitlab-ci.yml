@@ -4,10 +4,24 @@ workflow:
     - when: never
 
 stages:
+  - build
   - test
   - scan
+  - deploy
 
-# 新增：单元测试与覆盖率生成任务
+image: registry.spring26b.secoder.net/tool/deployer
+
+build:
+  stage: build
+  script:
+    - export BUILD_IMAGE_NAME=$CI_REGISTRY_IMAGE
+    - export BUILD_IMAGE_TAG=$CI_COMMIT_REF_SLUG
+    - export BUILD_IMAGE_USERNAME=$CI_REGISTRY_USER
+    - export BUILD_IMAGE_PASSWORD=$CI_REGISTRY_PASSWORD
+    - deployer build
+  only:
+    - container-settings
+
 unit-test:
   stage: test
   image: python:3.10  # 请根据你的实际 Django 项目 Python 版本调整
@@ -54,3 +68,12 @@ sonar-scan:
         -Dsonar.python.version=3 \
         -Dsonar.python.coverage.reportPaths=coverage.xml
   allow_failure: true
+
+deploy:
+  stage: deploy
+  script:
+    - export API_SERVER=https://deployer.spring26b.secoder.net/api
+    - deployer dyno replace $CI_PROJECT_NAME "$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG" "$DEPLOY_TOKEN" "$REGISTRY_PWD"
+  only:
+    - container-settings
+  when: manual
