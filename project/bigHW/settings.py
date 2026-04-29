@@ -26,12 +26,11 @@ SECRET_KEY = 'django-insecure-)id+zmpo0y(c)#(57$)itubtsmsljlx!kjjm@na^rz)m*j39gu
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DJANGO_DEBUG', 'False') == 'True'
 
-ALLOWED_HOSTS = os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
-
-import dj_database_url
-DATABASES = {
-    'default': dj_database_url.config(default='sqlite:///db.sqlite3', conn_max_age=600)
-}
+ALLOWED_HOSTS = [
+    'localhost',
+    '127.0.0.1',
+    'django-spqr.app.spring26b.secoder.net',
+]
 
 # Application definition
 
@@ -141,17 +140,16 @@ AUTH_USER_MODEL = 'users.User'
 
 # CORS settings
 # TODO 不安全，生产环境需要改！
-CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOW_CREDENTIALS = True
 
-# CORS_ALLOWED_ORIGINS = [
-#     'https://front-end-spqr.app.spring26b.secoder.net'
-# ]
+CORS_ALLOWED_ORIGINS = [
+    'https://front-end-spqr.app.spring26b.secoder.net'
+]
 
-# CORS_ALLOWED_ORIGIN_REGEXES = [
-#     r"^http://localhost:\d+$"
-# 
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^http://localhost:\d+$"
+]
 
-CORS_ALLOW_ALL_ORIGINS = True
 
 CORS_ALLOW_METHODS = [
     'DELETE',

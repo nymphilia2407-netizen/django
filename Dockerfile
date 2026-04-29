@@ -17,4 +17,4 @@ RUN chmod -R 777 /app/project
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec daphne -b 0.0.0.0 -p 8000 bigHW.asgi:application -v 2"]
+CMD ["sh", "-c", "python manage.py migrate --noinput; daphne -b 0.0.0.0 -p 8000 bigHW.asgi:application"]

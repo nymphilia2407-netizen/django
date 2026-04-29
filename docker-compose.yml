@@ -5,8 +5,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./project:/app/project
-      - sqlite-data:/app/project/db.sqlite3
+      - sqlite-data:/app/project/data
 
 volumes:
   sqlite-data:
