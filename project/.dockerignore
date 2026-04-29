@@ -1,0 +1,15 @@
+__pycache__
+*.py[cod]
+*.sqlite3
+db.sqlite3
+.pytest_cache
+.coverage
+coverage.xml
+.venv
+venv
+env
+dist
+build
+.git
+.idea
+.vscode
