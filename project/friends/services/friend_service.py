@@ -5,10 +5,8 @@ from django.db.models import Q
 from friends.models import Friendship
 from chat.models import ChatRoom
 
-
 class FriendService:
 
-    # 1️⃣ 发送好友请求
     @staticmethod
     def send_request(from_user: User, to_user: User):
         if from_user == to_user:
@@ -25,7 +23,6 @@ class FriendService:
             elif existing.status == 'accepted':
                 raise ValueError("已经是好友")
             elif existing.status == 'rejected':
-                # 允许重新发送（覆盖旧记录）
                 existing.from_user = from_user
                 existing.to_user = to_user
                 existing.status = 'pending'
@@ -38,7 +35,6 @@ class FriendService:
             status='pending'
         )
 
-    # 2️⃣ 接受好友请求
     @staticmethod
     @transaction.atomic
     def accept_request(request_id: int, user: User):
@@ -53,7 +49,6 @@ class FriendService:
         friendship.status = 'accepted'
         friendship.save()
 
-        # 防止重复创建 ChatRoom（关键优化）
         room = ChatRoom.objects.filter(
             members=friendship.from_user
         ).filter(
@@ -66,7 +61,6 @@ class FriendService:
 
         return friendship
 
-    # 拒绝好友请求
     @staticmethod
     def reject_request(request_id: int, user: User):
         friendship = Friendship.objects.get(
@@ -82,7 +76,6 @@ class FriendService:
 
         return friendship
 
-    # 获取好友列表
     @staticmethod
     def get_friends(user: User):
         friendships = Friendship.objects.filter(
@@ -90,16 +83,41 @@ class FriendService:
             status='accepted'
         ).select_related('from_user', 'to_user')
 
-        friends = []
+        friends_data = []
         for f in friendships:
             if f.from_user == user:
-                friends.append(f.to_user)
+                friends_data.append({
+                    "user": f.to_user,
+                    "group_name": f.from_user_group
+                })
             else:
-                friends.append(f.from_user)
+                friends_data.append({
+                    "user": f.from_user,
+                    "group_name": f.to_user_group
+                })
 
-        return friends
+        return friends_data
 
-    # 获取收到的请求
+    @staticmethod
+    def change_group_name(user: User, friend_id: int, new_group_name: str):
+        friendship = Friendship.objects.filter(
+            status='accepted'
+        ).filter(
+            Q(from_user=user, to_user_id=friend_id) |
+            Q(from_user_id=friend_id, to_user=user)
+        ).first()
+
+        if not friendship:
+            raise ValueError("好友关系不存在")
+            
+        if friendship.from_user == user:
+            friendship.from_user_group = new_group_name
+        else:
+            friendship.to_user_group = new_group_name
+            
+        friendship.save()
+        return True
+
     @staticmethod
     def get_received_requests(user: User):
         return Friendship.objects.filter(
@@ -107,7 +125,6 @@ class FriendService:
             status='pending'
         ).select_related('from_user')
 
-    # 获取发送的请求
     @staticmethod
     def get_sent_requests(user: User):
         return Friendship.objects.filter(
@@ -115,7 +132,6 @@ class FriendService:
             status='pending'
         ).select_related('to_user')
 
-    # 删除好友
     @staticmethod
     def delete_friend(user: User, other_user: User):
         friendship = Friendship.objects.filter(
@@ -129,10 +145,8 @@ class FriendService:
             raise ValueError("好友关系不存在")
 
         friendship.delete()
-
         return True
 
-    # 判断是否为好友（常用工具函数）
     @staticmethod
     def are_friends(user1: User, user2: User) -> bool:
         return Friendship.objects.filter(

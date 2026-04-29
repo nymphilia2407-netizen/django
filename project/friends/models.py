@@ -21,6 +21,10 @@ class Friendship(models.Model):
     )
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
 
+    # 每边自己设置的好友分组名称
+    from_user_group = models.CharField(max_length=50, default="默认分组")
+    to_user_group = models.CharField(max_length=50, default="默认分组")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
