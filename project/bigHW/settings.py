@@ -25,7 +25,11 @@ SECRET_KEY = 'django-insecure-)id+zmpo0y(c)#(57$)itubtsmsljlx!kjjm@na^rz)m*j39gu
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [
+    'django-spqr.app.spring26b.secoder.net',
+    'localhost',
+    '127.0.0.1',
+]
 
 
 # Application definition
