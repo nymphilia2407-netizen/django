@@ -99,6 +99,21 @@
     -   **401 Unauthorized**:
         -   `{"code": 1003, "info": "Invalid credentials"}`
 
+### 2.3 用户登出
+
+-   **URL**: `/api/auth/logout`
+-   **Method**: `POST`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 用户登出。前端清除本地 token，后端可加黑名单。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed"
+    }
+```
+
 ---
 
 ## 3. 用户管理模块 (`/api/users/`)
@@ -129,14 +144,15 @@
 -   **URL**: `/api/users/me`
 -   **Method**: `PUT`
 -   **鉴权**: `Authorization: Bearer <token>`
--   **描述**: 更新当前登录用户的个人信息。
+-   **描述**: 更新当前登录用户的个人信息。如果是修改密码需要提供旧密码进行验证。
 
 === "请求体"
 ```json
     {
         "username": "new_username",
-        "email": "new_email@example.com",
-        "avatar": "https://example.com/new_avatar.jpg"
+        "avatar": "https://example.com/new_avatar.jpg",
+        "password": "new_strong_password",
+        "old_password": "a_strong_password"
     }
 ```
 
@@ -145,6 +161,47 @@
     {
         "code": 0,
         "info": "Profile updated"
+    }
+```
+
+=== "错误响应"
+    -   **400 Bad Request**:
+        -   `{"code": 1004, "info": "Invalid old password"}`
+    -   **401 Unauthorized**:
+        -   `{"code": 2, "info": "Invalid or expired JWT"}`
+
+### 3.3 注销当前用户
+
+-   **URL**: `/api/users/me`
+-   **Method**: `DELETE`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 注销当前用户，删除用户及其所有相关数据。
+
+=== "成功响应 (204 No Content)"
+    无返回体。
+
+=== "错误响应"
+    -   **401 Unauthorized**:
+        -   `{"code": 2, "info": "Invalid or expired JWT"}`
+
+### 3.4 搜索用户
+
+-   **URL**: `/api/users/search?q=<keyword>`
+-   **Method**: `GET`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 根据关键字搜索用户。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed",
+        "data": [
+            {
+                "user_id": 2,
+                "username": "target_user"
+            }
+        ]
     }
 ```
 
@@ -157,7 +214,7 @@
 -   **URL**: `/api/friends`
 -   **Method**: `GET`
 -   **鉴权**: `Authorization: Bearer <token>`
--   **描述**: 获取当前用户的所有好友列表。
+-   **描述**: 获取当前用户的所有好友列表及所在分组。
 
 === "成功响应 (200 OK)"
 ```json
@@ -168,33 +225,241 @@
             {
                 "user_id": 2,
                 "username": "friend1",
-                "avatar": "..."
+                "avatar": "...",
+                "group_name": "家人"
             },
             {
                 "user_id": 3,
                 "username": "friend2",
-                "avatar": "..."
+                "avatar": "...",
+                "group_name": "默认分组"
             }
         ]
     }
 ```
 
+### 4.2 发送好友请求
+
+-   **URL**: `/api/friends/requests`
+-   **Method**: `POST`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 向目标用户发送好友请求。
+
+=== "请求体"
+```json
+    {
+        "target_user_id": 2
+    }
+```
+
+=== "成功响应 (202 Accepted)"
+```json
+    {
+        "code": 0,
+        "info": "Friend request sent"
+    }
+```
+
+### 4.3 查看收到的好友请求
+
+-   **URL**: `/api/friends/requests`
+-   **Method**: `GET`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 获取当前用户收到的所有待处理好友请求。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed",
+        "data": [
+            {
+                "request_id": 1,
+                "from_user": {
+                    "user_id": 2,
+                    "username": "friend1",
+                    "avatar": "..."
+                }
+            }
+        ]
+    }
+```
+
+### 4.4 同意好友请求
+
+-   **URL**: `/api/friends/requests/<request_id>/accept`
+-   **Method**: `POST`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 同意某条好友请求，创建双向好友关系。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Friend accepted"
+    }
+```
+
+### 4.5 更改好友分组
+
+-   **URL**: `/api/friends/<friend_id>/group`
+-   **Method**: `PUT`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 允许用户对自己的好友重命名分组。
+
+=== "请求体"
+```json
+    {
+        "group_name": "同学"
+    }
+```
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed"
+    }
+```
+
+### 4.6 删除好友
+
+-   **URL**: `/api/friends/<friend_id>`
+-   **Method**: `DELETE`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 删除与指定id的双向好友关系记录。
+
+=== "成功响应 (204 No Content)"
+    无返回体。
+
 ---
-## 5. 会话与消息模块 (WebSocket)
+
+## 5. 会话与历史消息模块 (`/api/conversations/`)
+
+### 5.1 获取会话列表与未读数
+
+-   **URL**: `/api/conversations/`
+-   **Method**: `GET`
+-   **描述**: 获取私聊与群聊会话列表，包括未读计数、免打扰与置顶状态。
+
+### 5.2 修改会话设​置
+
+-   **URL**: `/api/conversations/<id>/settings`
+-   **Method**: `PUT`
+-   **描述**: 允许用户设置在会话列表中将部分会话置顶显示，或设置消息免打扰。
+
+=== "请求体"
+```json
+    {
+        "is_pinned": true,
+        "is_muted": false
+    }
+```
+
+### 5.3 获取聊天记录
+
+-   **URL**: `/api/conversations/<id>/messages?start_time=2023&sender_id=2`
+-   **Method**: `GET`
+-   **描述**: 分页获取、通过时间/发送成员筛选历史消息。消息体内含 `reply_count` (被几条消息回复) 与 `reply_to_id`。
+
+### 5.4 删除聊天记录
+
+-   **URL**: `/api/conversations/<id>/messages`
+-   **Method**: `DELETE`
+-   **描述**: 删除当前用户在该会话下的聊天记录。
+
+---
+
+## 6. 群聊管理模块 (`/api/groups/`)
+
+### 6.1 创建群聊
+
+-   **URL**: `/api/groups/`
+-   **Method**: `POST`
+-   **描述**: 允许用户从好友列表中选取部分好友创建群聊。发起人默认成为 `owner`。
+
+=== "请求体"
+```json
+    {
+        "group_name": "New Group",
+        "member_ids": [2, 3, 4]
+    }
+```
+
+### 6.2 获取群详细信息与历史公告
+
+-   **URL**: `/api/groups/<id>`
+-   **Method**: `GET`
+-   **描述**: 展示当前群的群聊名称、群成员列表及历史群公告等信息。
+
+### 6.3 邀请/移除群成员及权限管理
+
+-   **URL**: `/api/groups/<id>/members`
+-   **Method**: `POST` (邀请/审核) 或 `DELETE` (移除) 或 `PUT` (设置管理员/转让群主)
+-   **描述**: 包含成员邀请（需审核）、踢出（基于群员角色鉴权）、指定管理员。
+
+### 6.4 退出群聊
+
+-   **URL**: `/api/groups/<id>/members/me`
+-   **Method**: `DELETE`
+-   **描述**: 群成员自由退出群聊。
+
+### 6.5 发布群公告
+
+-   **URL**: `/api/groups/<id>/announcements`
+-   **Method**: `POST`
+-   **描述**: 群主与群管理员发布全体公告。
+
+---
+## 7. 会话与消息模块 (WebSocket)
 
 -   **URL**: `ws://yourdomain.com/ws/chat/`
 -   **描述**: 通过 WebSocket 进行实时消息交互。
 
-### 5.1 连接建立
+### 7.1 连接建立
 
 客户端通过 `ws://.../?token=<JWT>` 发起连接。后端在 `connect` 时验证 JWT，验证失败则关闭连接。
 
-### 5.2 消息格式
+### 7.2 消息格式
 
 -   **下行消息 (Server -> Client)**:
-    -   **新消息**: `{ "type": "new_message", "data": { ... } }`
-    -   **错误通知**: `{ "type": "error", "message": "..." }`
+    -   **离线消息同步**: 连接成功后，服务器主动推送所有离线消息（格式可以是一个 message 列表）：
+        `{ "type": "offline_messages", "data": [ { ...message_info }, ... ] }`
+    -   **新消息**: 
+        ```json
+        { 
+            "type": "new_message", 
+            "data": { 
+                "message_id": 123, 
+                "conversation_id": 10,
+                "sender": { "user_id": 2, "username": "friend1" },
+                "content": "Hello", 
+                "timestamp": "2023-11-20T10:20:30Z" 
+            } 
+        }
+        ```
+    -   **错误通知**: `{ "type": "error", "message": "error reason here" }`
 
 -   **上行消息 (Client -> Server)**:
-    -   **发送消息**: `{ "type": "send_message", "data": { "conversation_id": ..., "content": "..." } }`
-    -   **标记已读**: `{ "type": "read_message", "data": { "conversation_id": ..., "last_message_id": ... } }`
+    -   **发送消息**: 
+        ```json
+        { 
+            "type": "send_message", 
+            "data": { 
+                "conversation_id": 10, 
+                "content": "这是一条新消息",
+                "reply_to_id": null 
+            } 
+        }
+        ```
+    -   **标记已读**: 
+        ```json
+        { 
+            "type": "read_message", 
+            "data": { 
+                "conversation_id": 10,
+                "last_read_message_id": 123 
+            } 
+        }
+        ```
+        服务器接收到此消息后，将更新该用户在 `ConversationParticipant` 中的 `last_read_message_id`，并可能以此结算未读数

@@ -1,1 +1,5 @@
 需求文档.md
+
+.coverage
+coverage-reports/
+xunit-reports/

@@ -29,16 +29,18 @@
 - `migrations/`: 包含了数据库模型 `User` 的迁移文件。
 
 ### friends/
-- `models.py`: (待实现) 用于定义好友关系模型，例如好友请求、好友列表等。
-- `views.py`: (待实现) 用于处理添加好友、删除好友、获取好友列表等 API 请求。
-- `urls.py`: (待实现) 配置好友模块相关的 URL 路由。
-- `friends_report.md`: (待创建) `friends` 模块的开发文档。
+- `models.py`: 用于定义好友关系模型，例如好友请求、好友列表等。
+- `views.py`: 用于处理添加好友、删除好友、获取好友列表等 API 请求。
+- `urls.py`: 配置好友模块相关的 URL 路由。
+- `friends_report.md`: `friends` 模块的开发文档。
+- `services/`: 包含好友相关的业务逻辑服务层。
 
 ### chat/
-- `models.py`: (待实现) 用于定义会话、消息等数据模型。
-- `consumers.py`: (待实现) 用于处理 WebSocket 连接和实时消息收发的核心逻辑 (使用 Django Channels)。
-- `routing.py`: (待实现) 配置 WebSocket 的路由规则。
-- `chat_report.md`: (待创建) `chat` 模块的开发文档。
+- `models.py`: 用于定义会话、消息等数据模型。
+- `consumers.py`: 用于处理 WebSocket 连接和实时消息收发的核心逻辑 (使用 Django Channels)。
+- `routing.py`: 配置 WebSocket 的路由规则。
+- `views.py`: 处理聊天模块相关的 HTTP 请求。
+- `chat_report.md`: `chat` 模块的开发文档。
 
 
 ## 快速开始

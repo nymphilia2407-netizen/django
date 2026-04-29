@@ -1,5 +1,22 @@
 stages:
+  - test
   - scan
+
+# 新增：单元测试与覆盖率生成任务
+unit-test:
+  stage: test
+  image: python:3.10  # 请根据你的实际 Django 项目 Python 版本调整
+  script:
+    - cd project
+    # 假设你的依赖文件叫 requirements.txt，如果没有请删除此行并手动 pip install django 等依赖
+    - if [ -f "requirements.txt" ]; then pip install -r requirements.txt; fi
+    - pip install coverage
+    - coverage run manage.py test
+    - coverage xml -o ../coverage.xml  # 将报告输出到根目录
+  artifacts:
+    paths:
+      - coverage.xml
+    expire_in: 1 day
 
 sonar-scan:
   stage: scan
@@ -22,12 +39,13 @@ sonar-scan:
     - sed -i 's/sonarqube.secoder.net/sonarqube.spring26b.secoder.net/g' ./sonar-scanner/conf/sonar-scanner.properties
     - sed -i 's/api.secoder.net/api.spring26b.secoder.net/g' ./sonar-scanner/bin/sonar-scanner
     
-    # 4. 运行解压出来的扫描器
+    # 4. 运行解压出来的扫描器    # 4. 运行解压出来的扫描器
     - chmod +x ./sonar-scanner/bin/sonar-scanner
-    - ./sonar-scanner/bin/sonar-scanner 
-        -Dsonar.projectKey=SPQR 
-        -Dsonar.sources=project/ 
-        -Dsonar.host.url=https://sonarqube.spring26b.secoder.net 
-        -Dsonar.login=$SONAR_TOKEN 
-        -Dsonar.python.version=3
+    - ./sonar-scanner/bin/sonar-scanner \
+        -Dsonar.projectKey=SPQR \
+        -Dsonar.sources=project/ \
+        -Dsonar.host.url=https://sonarqube.spring26b.secoder.net \
+        -Dsonar.login=$SONAR_TOKEN \
+        -Dsonar.python.version=3 \
+        -Dsonar.python.coverage.reportPaths=coverage.xml
   allow_failure: true
