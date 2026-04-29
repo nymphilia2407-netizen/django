@@ -136,8 +136,12 @@ AUTH_USER_MODEL = 'users.User'
 
 # CORS settings
 # TODO 不安全，生产环境需要改！
-CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
+
+CORS_ALLOWED_ORIGINS = [
+    r"^http://localhost:\d+$",
+    'https://front-end-spqr.app.spring26b.secoder.net'
+]
 
 CORS_ALLOW_METHODS = [
     'DELETE',
