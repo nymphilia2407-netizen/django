@@ -4,11 +4,13 @@
 
 ## 1. 模块概述
 
-`users` 模块是即时通讯系统的核心基础，负责管理所有与用户相关的功能。目前，它主要实现了以下三个核心功能：
+`users` 模块是即时通讯系统的核心基础，负责管理所有与用户相关的功能。目前，它主要实现了以下五个核心功能：
 
 1.  **用户注册**：允许新用户创建账户。
 2.  **用户登录**：验证用户身份并提供访问令牌 (JWT)。
-3.  **用户信息管理**：允许登录用户获取和更新自己的个人信息。
+3.  **用户登出**：处理用户主动退出登录请求。
+4.  **用户信息管理**：允许登录用户获取、更新自己的个人信息及密码，以及注销账号。
+5.  **搜索用户**：允许根据关键词搜索系统内的其他用户。
 
 本模块遵循 RESTful API 设计原则，所有接口均返回统一格式的 JSON 数据。
 
@@ -73,10 +75,10 @@ class User(AbstractUser):
 -   **方法**: `POST`
 -   **逻辑**:
     1.  接收 `POST` 请求，解析请求体中的 `username`, `password`, `email`。
-    2.  检查 `username` 和 `email` 是否已在数据库中存在，如果存在则返回错误。
+    2.  检查 `email` 是否已在数据库中存在，如果存在则返回错误。
     3.  使用 `make_password` 对密码进行哈希加密。
     4.  创建并保存新的 `User` 对象。
-    5.  返回成功响应。
+    5.  返回成功创建的响应。
 
 ### 3.2 `login(req)` - 用户登录
 
@@ -84,16 +86,25 @@ class User(AbstractUser):
 -   **方法**: `POST`
 -   **逻辑**:
     1.  接收 `POST` 请求，解析 `email` 和 `password`。
-    2.  使用 Django 内置的 `authenticate` 函数验证用户凭证。
+    2.  查询对应用户，验证其提供密码。
     3.  如果验证成功：
         -   调用 `utils.utils_jwt.generate_jwt_token` 生成包含 `user_id` 和 `username` 的 JWT。
-        -   返回包含 `token`, `user_id`, `username`, `avatar` 的成功响应。
+        -   返回包含 `token`, `user_id`, `username` 的成功响应。
     4.  如果验证失败，返回 "Invalid credentials" 错误。
 
-### 3.3 `user_profile(req)` - 获取与修改用户信息
+### 3.3 `logout(req)` - 用户登出
 
--   **功能**: 允许已登录用户获取或更新自己的个人资料。
--   **方法**: `GET`, `PUT`
+-   **功能**: 处理用户登出请求。
+-   **方法**: `POST`
+-   **鉴权**: 需要提供有效 JWT。
+-   **逻辑**:
+    1.  验证 Request 中携带的 JWT。
+    2.  返回成功信息引导前端清除 Token。
+
+### 3.4 `user_profile(req)` - 获取、修改与注销当前用户信息
+
+-   **功能**: 允许已登录用户获取或更新自己的个人资料与密码，或者注销本人账号。
+-   **方法**: `GET`, `PUT`, `DELETE`
 -   **鉴权**: 需要在请求头中提供有效的 JWT (`Authorization: Bearer <token>`)。
 -   **逻辑**:
     1.  从请求头 `Authorization` 中获取 JWT。
@@ -102,10 +113,25 @@ class User(AbstractUser):
     4.  **如果方法为 `GET`**:
         -   返回包含 `user_id`, `username`, `email`, `avatar` 的用户详细信息。
     5.  **如果方法为 `PUT`**:
-        -   解析请求体中的 `username` 和/或 `avatar`。
-        -   如果提供了 `username`，检查其是否已被其他用户占用。
+        -   解析请求体中的项。
+        -   如果有 `old_password` 和 `password`，验证旧密码后更新新密码。
+        -   如果提供了 `email`，检查其是否已被其他用户占用。
         -   更新 `user` 对象的相应字段并保存。
         -   返回更新成功的响应。
+    6.  **如果方法为 `DELETE`**:
+        -   注销账号，直接删除当前用户。
+        -   返回 `204 No Content` 响应。
+
+### 3.5 `search_users(req)` - 搜索用户
+
+-   **功能**: 根据搜索关键词查询符合条件的用户。
+-   **方法**: `GET`
+-   **鉴权**: 需要有效的 JWT。
+-   **逻辑**:
+    1.  验证请求身份及方法。
+    2.  读取查询参数 `q` 作为关键词。
+    3.  使用 `icontains` 在数据库中进行基于用户名的模糊搜索。
+    4.  返回匹配用户的 `user_id` 和 `username` 列表。
 
 ---
 
@@ -120,21 +146,23 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path('register', views.register, name='register'),
-    path('login', views.login, name='login'),
-    path('me', views.user_profile, name='user_profile'),
+    path('auth/register', views.register, name='register'),
+    path('auth/login', views.login, name='login'),
+    path('auth/logout', views.logout, name='logout'),
+    path('users/me', views.user_profile, name='user_profile'),
+    path('users/search', views.search_users, name='search_users'),
 ]
 ```
 
 **路由映射**:
 
-| 完整路径          | 视图函数         | `name`         | 描述               |
-| ----------------- | ---------------- | -------------- | ------------------ |
-| `/api/auth/register` | `views.register` | `register`     | 用户注册           |
-| `/api/auth/login`    | `views.login`    | `login`        | 用户登录           |
-| `/api/users/me`      | `views.user_profile` | `user_profile` | 获取/修改当前用户信息 |
-
-*注意：完整路径的前缀 (`/api/auth/` 和 `/api/users/`) 是在项目主 `urls.py` (`bigHW/urls.py`) 中定义的。*
+| 完整路径             | 视图函数             | `name`         | 描述               |
+| -------------------- | -------------------- | -------------- | ------------------ |
+| `/api/auth/register` | `views.register`     | `register`     | 用户注册           |
+| `/api/auth/login`    | `views.login`        | `login`        | 用户登录           |
+| `/api/auth/logout`   | `views.logout`       | `logout`       | 用户登出           |
+| `/api/users/me`      | `views.user_profile` | `user_profile` | 获取/修改/注销当前用户 |
+| `/api/users/search`  | `views.search_users` | `search_users` | 搜索用户列表       |
 
 ---
 
@@ -150,16 +178,17 @@ urlpatterns = [
 -   **`test_register_duplicate_email`**: 测试使用已存在的邮箱注册时是否会失败。
 -   **`test_login_success`**: 测试用户能否使用正确的凭证成功登录并获取 token。
 -   **`test_login_fail`**: 测试使用错误的密码登录时是否会失败。
+-   **`test_logout_success`**: 测试用户登出接口能否正常调用。
 -   **`test_get_user_profile_success`**: 测试已登录用户能否成功获取自己的信息。
 -   **`test_get_user_profile_no_auth`**: 测试在未提供 token 的情况下访问个人信息接口是否会失败。
--   **`test_update_user_profile_success`**: 测试用户能否成功更新自己的用户名和头像。
+-   **`test_update_user_profile_success`**: 测试用户能否成功更新自己的用户名、头像以及密码。
+-   **`test_delete_user_account`**: 测试用户注销其账号（`DELETE /api/users/me`）是否成功并返回 204。
+-   **`test_search_users`**: 测试搜索用户接口（`GET /api/users/search?q=xxx`）能否正确根据关键词返回用户列表。
 
 **如何运行测试**:
 
-在项目根目录 (`project/`) 下执行以下命令：
+在项目根目录 (`project/`) 下执行以下命令（建议测试前先执行迁移：`python manage.py makemigrations` 以及 `python manage.py migrate`）：
 
 ```bash
-python3 manage.py test users
+python manage.py test users
 ```
-
-所有测试均已通过，确保了当前功能的正确性。
