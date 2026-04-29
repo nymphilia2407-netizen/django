@@ -139,8 +139,11 @@ AUTH_USER_MODEL = 'users.User'
 CORS_ALLOW_CREDENTIALS = True
 
 CORS_ALLOWED_ORIGINS = [
-    r"^http://localhost:\d+$",
     'https://front-end-spqr.app.spring26b.secoder.net'
+]
+
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^http://localhost:\d+$",
 ]
 
 CORS_ALLOW_METHODS = [
