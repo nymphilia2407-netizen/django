@@ -14,14 +14,15 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path, include
-from django.http import HttpResponse  # <-- 新导入
+from django.http import HttpResponse
+from django.urls import include, path
 
-# 健康检查视图
-def health_check(request):        # <-- 新增的函数
+
+def health_check(request):
     return HttpResponse("OK")
 
 urlpatterns = [
+    path('', health_check),
     path('health/', health_check),
     path('admin/', admin.site.urls),
     path('api/auth/', include('users.urls')),
