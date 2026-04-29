@@ -1,5 +1,3 @@
-from django.shortcuts import render
-// ...existing code...
 import json
 from django.db import IntegrityError
 from django.contrib.auth import authenticate
@@ -9,13 +7,25 @@ from django.http import JsonResponse, HttpRequest, HttpResponse
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_jwt import generate_jwt_token, check_jwt_token
-from utils.utils_require import CheckRequire
+from utils.utils_require import CheckRequire, require
 from .models import User
 
 @csrf_exempt
 @CheckRequire
 def register(req: HttpRequest):
-// ...existing code...
+    """用户注册"""
+    if req.method != "POST":
+        return BAD_METHOD
+    
+    body = json.loads(req.body.decode("utf-8"))
+    username = require(body, "username", "string")
+    password = require(body, "password", "string")
+    email = require(body, "email", "string")
+
+    # 检查邮箱是否已存在
+    if User.objects.filter(email=email).exists():
+        return request_failed(1002, "Email has been registered", status_code=400)
+
     # 创建用户，密码必须哈希后存储
     user = User.objects.create(
         username=username,
@@ -28,7 +38,26 @@ def register(req: HttpRequest):
 @csrf_exempt
 @CheckRequire
 def login(req: HttpRequest):
-// ...existing code...
+    """用户登录"""
+    if req.method != "POST":
+        return BAD_METHOD
+    
+    body = json.loads(req.body.decode("utf-8"))
+    email = require(body, "email", "string")
+    password = require(body, "password", "string")
+    
+    # 假设使用邮箱登录，此时若使用默认 authenticate 可能需要修改 Backend 或者自行校验
+    user = User.objects.filter(email=email).first()
+    
+    if user and user.check_password(password):
+        # 验证成功，生成 JWT
+        token = generate_jwt_token({"user_id": user.id, "username": user.username})
+        return request_success(data={
+            "token": token,
+            "user_id": user.id,
+            "username": user.username
+        })
+    else:
         # 验证失败
         return request_failed(1003, "Invalid credentials", status_code=401)
 
@@ -49,7 +78,21 @@ def logout(req: HttpRequest):
 @CheckRequire
 def user_profile(req: HttpRequest):
     """获取、修改或注销当前用户信息"""
-// ...existing code...
+    
+    # 1. 检查 JWT
+    auth_header = req.headers.get('Authorization')
+    if not auth_header:
+        return request_failed(2, "Authorization header missing", status_code=401)
+        
+    payload = check_jwt_token(auth_header)
+    if payload is None:
+        return request_failed(2, "Invalid or expired JWT", status_code=401)
+    
+    try:
+        user = User.objects.get(id=payload['user_id'])
+    except User.DoesNotExist:
+        return request_failed(3, "Permission denied", status_code=403)
+
     # 2. 根据请求方法分别处理
     if req.method == "GET":
         return request_success(data={
@@ -61,7 +104,7 @@ def user_profile(req: HttpRequest):
     
     if req.method == "PUT":
         body = json.loads(req.body.decode("utf-8"))
-        
+
         old_password = body.get("old_password")
         new_password = body.get("password")
         if old_password and new_password:
@@ -76,7 +119,7 @@ def user_profile(req: HttpRequest):
         new_email = body.get("email")
         if new_email:
             if User.objects.filter(email=new_email).exclude(id=user.id).exists():
-                return request_failed(1001, "Email already exists", status_code=400)
+                return request_failed(-2, "Invalid parameters", status_code=400)
             user.email = new_email
 
         new_avatar = body.get("avatar")
