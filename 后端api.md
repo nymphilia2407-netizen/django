@@ -97,7 +97,8 @@
 
 === "错误响应"
     -   **401 Unauthorized**:
-        -   `{"code": 1003, "info": "Invalid credentials"}`
+        -   `{"code": 1003, "info": "Invalid credentials"}` (密码错误)
+        -   `{"code": 1005, "info": "Email does not exist"}` (邮箱不存在)
 
 ### 2.3 用户登出
 
