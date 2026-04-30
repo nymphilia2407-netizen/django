@@ -83,10 +83,10 @@ def send_friend_request(req:HttpRequest):
         return request_failed(-2,"User not found",400)
 
     try:
-        FriendService.send_request(req.user,to_user)
-        return request_success(info="Friend request sent")
+        FriendService.send_request(req.user, to_user)
+        return JsonResponse({"code": 0, "info": "Friend request sent"}, status=202)
     except ValueError as e:
-        return request_failed(-2,str(e),400)
+        return request_failed(-2, str(e), 400)
 
 
 @jwt_required
