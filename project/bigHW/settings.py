@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'users',
     'friends',
     'chat',
+    'groups',
 ]
 
 ASGI_APPLICATION = 'bigHW.asgi.application'
