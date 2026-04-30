@@ -2,35 +2,42 @@ from django.db import models
 from django.conf import settings
 
 class Conversation(models.Model):
-    """会话表，可以是私聊或群聊"""
-    TYPE_CHOICES = (('private', 'Private'), ('group', 'Group'))
-    type = models.CharField(max_length=10, choices=TYPE_CHOICES, default='private')
-    name = models.CharField(max_length=100, blank=True) # 群聊名称
+    """会话模型 (私聊或群聊)"""
+    is_group = models.BooleanField(default=False)
+    name = models.CharField(max_length=128, blank=True, null=True) # 群聊名称
     created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name if self.name else f"Conversation {self.id}"
 
 class ConversationParticipant(models.Model):
-    """会话参与者"""
+    """会话参与者与设置"""
     ROLE_CHOICES = (('owner', 'Owner'), ('admin', 'Admin'), ('member', 'Member'))
-    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE)
+    
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='participants')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='member') # 群聊角色
-    is_muted = models.BooleanField(default=False) # 消息免打扰
-    is_pinned = models.BooleanField(default=False) # 置顶
+    role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='member')
+    is_muted = models.BooleanField(default=False)
+    is_pinned = models.BooleanField(default=False)
     last_read_message_id = models.BigIntegerField(null=True, blank=True)
-    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('conversation', 'user')
 
 class Message(models.Model):
-    """消息表"""
-    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE)
-    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    """聊天记录"""
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='messages')
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
     content = models.TextField()
-    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
-    reply_to = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replies') # 回复功能关联
+    timestamp = models.DateTimeField(auto_now_add=True)
+    reply_to = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replies')
+    is_deleted = models.BooleanField(default=False) # 逻辑删除
+    reply_count = models.PositiveIntegerField(default=0)
+    
 
 class GroupAnnouncement(models.Model):
-    """群公告表"""
-    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE)
-    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    """群公告"""
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='announcements')
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)

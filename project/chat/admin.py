@@ -1,5 +1,8 @@
 from django.contrib import admin
-from .models import ChatRoom, Message
+from .models import Conversation, Message, ConversationParticipant, GroupAnnouncement
 
-admin.site.register(ChatRoom)
+# Register your models here.
+admin.site.register(Conversation)
 admin.site.register(Message)
+admin.site.register(ConversationParticipant)
+admin.site.register(GroupAnnouncement)

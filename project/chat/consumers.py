@@ -1,7 +1,8 @@
 import json
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
-from .models import Message, ChatRoom
+from django.db import transaction
+from .models import Message, Conversation, ConversationParticipant
 
 class ChatConsumer(AsyncWebsocketConsumer):
 
@@ -52,59 +53,65 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def receive(self, text_data):
         try:
             data = json.loads(text_data)
-        except:
-            return
+            message_type = data.get("type")
 
-        msg_type = data.get("type")
-        handler = getattr(self, f"handle_{msg_type}", None)
-
-        if handler:
-            await handler(data.get("data", {}))
-        else:
-            await self.send_error("Unknown message type")
+            if message_type == "send_message":
+                await self.handle_send_message(data.get("data"))
+            elif message_type == "read_message":
+                await self.handle_read_message(data.get("data"))
+            else:
+                await self.send_error("Unknown message type")
+        except json.JSONDecodeError:
+            await self.send_error("Invalid JSON")
+        except Exception as e:
+            await self.send_error(str(e))
 
     # 发送消息
-    async def handle_send_message(self, data):
-        room_id = data.get("conversation_id")
+   async def handle_send_message(self, data):
+        conv_id = data.get("conversation_id")
         content = data.get("content")
+        reply_to_id = data.get("reply_to_id")
 
-        if not room_id or not content:
-            await self.send_error("Invalid parameters")
+        if not all([conv_id, content]):
+            await self.send_error("Missing conversation_id or content")
             return
 
-        message = await self.save_message(room_id, content)
-
+        message = await self.save_message(conv_id, content, reply_to_id)
         if not message:
-            await self.send_error("Permission denied")
+            await self.send_error("Failed to save message or permission denied")
             return
 
-        payload = {
-            "id": message.id,
-            "conversation_id": room_id,
-            "sender_id": self.user.id,
-            "content": message.content,
-            "created_at": str(message.created_at)
-        }
-
-        # 房间广播
+        # 广播消息
+        group_name = f"room_{conv_id}"
         await self.channel_layer.group_send(
-            f"room_{room_id}",
+            group_name,
             {
                 "type": "chat_message",
-                "message": payload
+                "message": {
+                    "message_id": message.id,
+                    "conversation_id": conv_id,
+                    "sender": {
+                        "user_id": self.user.id,
+                        "username": self.user.username,
+                        "avatar": str(self.user.avatar) if hasattr(self.user, 'avatar') else ""
+                    },
+                    "content": message.content,
+                    "timestamp": message.timestamp.isoformat(),
+                    "reply_to": message.reply_to_id
+                }
             }
         )
 
     # 已读回执
     async def handle_read_message(self, data):
-        room_id = data.get("conversation_id")
-        last_message_id = data.get("last_message_id")
+        conv_id = data.get("conversation_id")
+        last_read_id = data.get("last_read_message_id")
 
-        if not room_id or not last_message_id:
-            await self.send_error("Invalid parameters")
+        if not all([conv_id, last_read_id]):
+            await self.send_error("Missing conversation_id or last_read_message_id")
             return
-
-        await self.mark_as_read(room_id, last_message_id)
+        
+        await self.mark_as_read(conv_id, last_read_id)
 
     # 推送到客户端
     async def chat_message(self, event):
@@ -123,29 +130,40 @@ class ChatConsumer(AsyncWebsocketConsumer):
     # 数据库操作
     @database_sync_to_async
     def get_user_rooms(self):
-        return list(
-            self.user.chatrooms.values_list("id", flat=True)
-        )
+        return list(self.user.chatrooms.values_list("id", flat=True))
 
     @database_sync_to_async
-    def save_message(self, room_id, content):
+    @transaction.atomic
+    def save_message(self, conv_id, content, reply_to_id):
         try:
-            room = ChatRoom.objects.get(id=room_id)
-
-            if not room.users.filter(id=self.user.id).exists():
+            # 验证用户是否在会话中
+            if not ConversationParticipant.objects.filter(conversation_id=conv_id, user=self.user).exists():
                 return None
 
+            conversation = Conversation.objects.get(id=conv_id)
+            
+            reply_to_msg = None
+            if reply_to_id:
+                try:
+                    reply_to_msg = Message.objects.select_for_update().get(id=reply_to_id, conversation=conversation)
+                    reply_to_msg.reply_count += 1
+                    reply_to_msg.save()
+                except Message.DoesNotExist:
+                    pass # 回复的消息不存在，忽略
+
             return Message.objects.create(
-                room=room,
+                conversation=conversation,
                 sender=self.user,
-                content=content
+                content=content,
+                reply_to=reply_to_msg
             )
-        except:
+        except Conversation.DoesNotExist:
             return None
 
+
     @database_sync_to_async
-    def mark_as_read(self, room_id, last_message_id):
-        Message.objects.filter(
-            room_id=room_id,
-            id__lte=last_message_id
-        ).exclude(sender=self.user).update(is_read=True)
+    def mark_as_read(self, conv_id, last_message_id):
+        ConversationParticipant.objects.filter(
+            conversation_id=conv_id,
+            user=self.user
+        ).update(last_read_message_id=last_message_id)
