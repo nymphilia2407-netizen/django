@@ -6,6 +6,8 @@ xunit-reports/
 
 **/__pycache__/
 *.py[cod]
+*.pyc
 *.pyo
+*.pyd
 
 db.sqlite3
