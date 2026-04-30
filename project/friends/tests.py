@@ -69,8 +69,8 @@ class FriendsAPITestCase(TestCase):
         
         self.assertTrue(FriendService.are_friends(self.user1, self.user2))
         self.assertTrue(
-            Conversation.objects.filter(is_group=False, participants=self.user1)
-            .filter(participants=self.user2)
+            Conversation.objects.filter(is_group=False, participants__user=self.user1)
+            .filter(participants__user=self.user2)
             .exists()
         )
 
