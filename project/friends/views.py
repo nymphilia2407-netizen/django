@@ -89,7 +89,6 @@ def send_friend_request(req:HttpRequest):
         return request_failed(-2,str(e),400)
 
 
-@CheckRequire
 @jwt_required
 def get_received_requests(req:HttpRequest):
     if req.method!="GET":
@@ -114,7 +113,6 @@ def get_received_requests(req:HttpRequest):
 
 
 @csrf_exempt
-@CheckRequire
 @jwt_required
 def accept_friend_request(req:HttpRequest,request_id:int):
     if req.method!="POST":
@@ -128,7 +126,6 @@ def accept_friend_request(req:HttpRequest,request_id:int):
 
 
 @csrf_exempt
-@CheckRequire
 @jwt_required
 def reject_friend_request(req:HttpRequest,request_id:int):
     if req.method!="POST":

@@ -1,3 +1,4 @@
+import json
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
@@ -56,14 +57,15 @@ class FriendService:
         room=Conversation.objects.filter(
             is_group=False
         ).filter(
-            users=friendship.from_user
+            participants__user=friendship.from_user
         ).filter(
-            users=friendship.to_user
+            participants__user=friendship.to_user
         ).first()
 
         if not room:
             room=Conversation.objects.create(is_group=False)
-            room.users.add(friendship.from_user,friendship.to_user)
+            room.participants.create(user=friendship.from_user)
+            room.participants.create(user=friendship.to_user)
 
         return friendship
 
