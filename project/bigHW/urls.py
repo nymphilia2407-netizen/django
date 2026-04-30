@@ -28,4 +28,6 @@ urlpatterns = [
     path('api/auth/', include('users.urls')),
     path('api/users/', include('users.urls')),
     path('api/friends/',include('friends.urls')),
+    path('api/chat/', include('chat.urls')),
+    path('api/groups/', include('groups.urls')),
 ]

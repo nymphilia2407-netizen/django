@@ -9,6 +9,21 @@ class ChatRoom(models.Model):
         related_name="chatrooms"
     )
 
+    # 房间名称，私聊可留空，群聊会使用
+    name = models.CharField(max_length=100, blank=True, default="")
+
+    # 房间头像，私聊通常取对端头像，群聊可配置默认头像
+    avatar = models.TextField(blank=True, default="")
+
+    # 群主 / 创建者
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_chatrooms",
+    )
+
     # 创建时间
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -16,7 +31,7 @@ class ChatRoom(models.Model):
     is_group = models.BooleanField(default=False)
 
     def __str__(self):
-        return f"ChatRoom {self.id}"
+        return self.name or f"ChatRoom {self.id}"
 
 
 class Message(models.Model):
