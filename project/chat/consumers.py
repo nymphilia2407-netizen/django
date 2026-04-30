@@ -96,7 +96,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     },
                     "content": message.content,
                     "timestamp": message.timestamp.isoformat(),
-                    "reply_to": message.reply_to_id
+                    "reply_to": {
+                        "message_id": message.reply_to.id,
+                        "sender_username": message.reply_to.sender.username,
+                        "content": message.reply_to.content
+                    } if message.reply_to else None
                 }
             }
         )

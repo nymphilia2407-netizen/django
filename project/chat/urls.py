@@ -13,4 +13,5 @@ urlpatterns = [
     path('groups/<int:group_id>/members', views.group_members),
     path('groups/<int:group_id>/members/me', views.group_quit),
     path('groups/<int:group_id>/announcements', views.group_announcements),
+    path('groups/<int:group_id>/invitations/<int:invitation_id>', views.process_invitation, name='process-invitation'),
 ]

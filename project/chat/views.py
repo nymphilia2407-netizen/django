@@ -8,7 +8,7 @@ from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
 from utils.utils_jwt import check_jwt_token
 
-from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement
+from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation
 from friends.services.friend_service import FriendService
 
 User = get_user_model()
@@ -70,7 +70,7 @@ def conversation_list(req: HttpRequest):
             # 私聊，获取对方信息
             other_user = conv.participants.exclude(user=req.user).first().user
             conv_data["name"] = other_user.username
-            conv_data["avatar"] = str(other_user.avatar) if hasattr(other_user, 'avatar') else ""
+            conv_data["avatar"] = other_user.avatar or ""
         
         data.append(conv_data)
 
@@ -115,20 +115,92 @@ def conversation_messages(req: HttpRequest, conv_id: int):
         return request_failed(403, "Permission denied", status_code=403)  
 
     if req.method == "GET":
-        # TODO: 分页、筛选获取历史聊天记录
-        messages = Message.objects.filter(conversation_id=conv_id).order_by('-timestamp')
-        # 此处可根据API文档添加分页和筛选逻辑
+        # ---------- 解析查询参数 ----------
+        start_time = req.GET.get('start_time')          # ISO时间字符串
+        sender_id = req.GET.get('sender_id')            # 可传数字
+        page = int(req.GET.get('page', 1))              # 默认第1页
+        page_size = int(req.GET.get('page_size', 20))   # 默认每页20条
+
+        # ---------- 构建查询 ----------
+        messages_qs = Message.objects.filter(conversation_id=conv_id, is_deleted=False)
+
+        # 时间筛选（假设 start_time 表示获取该时间及之后的消息）
+        if start_time:
+            messages_qs = messages_qs.filter(timestamp__gte=start_time)
+
+        # 发送者筛选
+        if sender_id:
+            messages_qs = messages_qs.filter(sender_id=int(sender_id))
+
+        # 预加载回复消息的发送者，避免 N+1 查询
+        messages_qs = messages_qs.select_related('reply_to__sender')
+
+        # 按时间倒序（最新的在前）
+        messages_qs = messages_qs.order_by('-timestamp')
+
+        # ---------- 分页 ----------
+        from django.core.paginator import Paginator, EmptyPage
+
+        paginator = Paginator(messages_qs, page_size)
+        try:
+            page_obj = paginator.page(page)
+        except EmptyPage:
+            # 超出页码范围时返回空列表，current_page 保持为请求的页
+            page_obj = []
+            current_page = page
+            total_pages = paginator.num_pages
+        else:
+            current_page = page_obj.number
+            total_pages = paginator.num_pages
+
+        # 根据 page_obj 是否为空来准备消息数据
+        if page_obj == []:
+            messages_data = []
+        else:
+            messages_data = [
+                {
+                    "message_id": msg.id,
+                    "sender": {"user_id": msg.sender.id, "username": msg.sender.username} if msg.sender else None,
+                    "content": msg.content,
+                    "timestamp": msg.timestamp.isoformat(),
+                    "reply_to": {
+                        "message_id": msg.reply_to.id,
+                        "sender_username": msg.reply_to.sender.username if msg.reply_to.sender else "Unknown",
+                        "content": msg.reply_to.content
+                    } if msg.reply_to else None,
+                    "reply_count": msg.reply_count
+                }
+                for msg in page_obj
+            ]
+
+        return request_success(data={
+            "messages": messages_data,
+            "total_pages": total_pages,
+            "current_page": current_page
+        })
+
+        # ---------- 序列化消息 ----------
         data = [
             {
                 "message_id": msg.id,
-                "sender": {"user_id": msg.sender.id, "username": msg.sender.username},
+                "sender": {"user_id": msg.sender.id, "username": msg.sender.username} if msg.sender else None,
                 "content": msg.content,
                 "timestamp": msg.timestamp.isoformat(),
-                "reply_to": msg.reply_to_id,
+                "reply_to": {
+                    "message_id": msg.reply_to.id,
+                    "sender_username": msg.reply_to.sender.username if msg.reply_to.sender else "Unknown",
+                    "content": msg.reply_to.content
+                } if msg.reply_to else None,
                 "reply_count": msg.reply_count
-            } for msg in messages
+            }
+            for msg in page_obj
         ]
-        return request_success(data={"messages": data})
+
+        return request_success(data={
+            "messages": data,
+            "total_pages": paginator.num_pages,
+            "current_page": page_obj.number
+        })
     
     elif req.method == "DELETE":
         # 逻辑删除，实际项目中应添加一个关联表来记录用户删除了哪些消息
@@ -194,7 +266,14 @@ def group_detail(req: HttpRequest, group_id: int):
     data = {
         "group_name": conv.name,
         "members": [{"user_id": m.user.id, "username": m.user.username, "role": m.role} for m in members],
-        "announcements": [{"content": a.content, "created_at": a.created_at.isoformat()} for a in announcements]
+        "announcements": [
+            {
+                "author_username": a.author.username if a.author else "Unknown",
+                "content": a.content,
+                "created_at": a.created_at.isoformat()
+            }
+            for a in announcements
+        ]
     }
     return request_success(data=data)
 
@@ -212,14 +291,24 @@ def group_members(req: HttpRequest, group_id: int):
     if req.method == "POST": # 邀请
         body = json.loads(req.body.decode("utf-8"))
         user_ids = require(body, "user_ids", "list")
-        # 实际应有审核逻辑，此处简化为直接添加
+        invitations = []
         for uid in user_ids:
             try:
-                user_to_add = User.objects.get(id=uid)
-                ConversationParticipant.objects.get_or_create(conversation_id=group_id, user=user_to_add)
+                invitee = User.objects.get(id=uid)
+                # 检查是否已是成员
+                if ConversationParticipant.objects.filter(conversation_id=group_id, user=invitee).exists():
+                    continue
+                # 检查是否已有待处理邀请
+                inv, created = GroupInvitation.objects.get_or_create(
+                    group_id=group_id,
+                    invitee=invitee,
+                    defaults={'inviter': req.user, 'status': 'pending'}
+                )
+                if created:
+                    invitations.append(invitee.username)
             except User.DoesNotExist:
                 continue
-        return request_success(info="Members invited")
+        return request_success(info=f"Invitation sent to: {', '.join(invitations)}")
 
     if user_part.role not in ['owner', 'admin']:
         return request_failed(3, "Permission denied", status_code=403)  
@@ -300,3 +389,47 @@ def group_announcements(req: HttpRequest, group_id: int):
         content=content
     )
     return JsonResponse({"code": 0, "info": "Announcement published"}, status=201)
+
+
+# 审核群邀请
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def process_invitation(req: HttpRequest, group_id: int, invitation_id: int):
+    """审核群邀请（接受/拒绝）"""
+    if req.method not in ['PUT', 'PATCH']:
+        return BAD_METHOD
+
+    # 检查操作者是否是群管理员/群主
+    try:
+        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403, "You are not in this group.", status_code=403)
+
+    if user_part.role not in ('owner', 'admin'):
+        return request_failed(3, "Permission denied", status_code=403)
+
+    body = json.loads(req.body.decode("utf-8"))
+    action = require(body, "action", "string")  # 'accept' or 'reject'
+
+    try:
+        invitation = GroupInvitation.objects.select_for_update().get(
+            id=invitation_id,
+            group_id=group_id,
+            status='pending'
+        )
+    except GroupInvitation.DoesNotExist:
+        return request_failed(404, "Invitation not found or already processed.", status_code=404)
+
+    if action == 'accept':
+        invitation.status = 'accepted'
+        invitation.save()
+        # 将被邀请者加入群
+        ConversationParticipant.objects.get_or_create(conversation_id=group_id, user=invitation.invitee, defaults={'role': 'member'})
+        return request_success(info="Invitation accepted, user joined group.")
+    elif action == 'reject':
+        invitation.status = 'rejected'
+        invitation.save()
+        return request_success(info="Invitation rejected.")
+    else:
+        return request_failed(-2, "Invalid action, must be 'accept' or 'reject'.", status_code=400)
