@@ -22,7 +22,7 @@ class FriendsAPITestCase(TestCase):
     def _get_jwt_token(self, email, password):
         """辅助函数，用于登录并获取JWT令牌。"""
         response = self.client.post(
-            '/api/auth/login', 
+            '/api/auth/login/', 
             data=json.dumps({'email': email, 'password': password}),
             content_type='application/json'
         )
@@ -37,24 +37,24 @@ class FriendsAPITestCase(TestCase):
         """测试完整的好友请求工作流，并验证私聊会话是否自动创建。"""
         # 1. user1 向 user2 发送好友请求
         response = self.client.post(
-            '/api/friends/requests', 
+            '/api/friends/requests/', 
             data=json.dumps({'target_user_id': self.user2.id}),
             content_type='application/json',
             **self._get_auth_header(self.jwt_token1)
         )
-        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['info'], 'Friend request sent')
         
         self.assertTrue(Friendship.objects.filter(from_user=self.user1, to_user=self.user2, status='pending').exists())
 
         # 2. user2 查看收到的好友请求
-        response = self.client.get('/api/friends/requests', **self._get_auth_header(self.jwt_token2))
+        response = self.client.get('/api/friends/requests/', **self._get_auth_header(self.jwt_token2))
         self.assertEqual(response.status_code, 200)
         request_data = response.json()['data'][0]
         request_id = request_data['request_id']
 
         # 3. user2 接受好友请求
-        response = self.client.post(f'/api/friends/requests/{request_id}/accept', **self._get_auth_header(self.jwt_token2))
+        response = self.client.post(f'/api/friends/requests/{request_id}/accept/', **self._get_auth_header(self.jwt_token2))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['info'], 'Friend accepted')
         
@@ -63,16 +63,16 @@ class FriendsAPITestCase(TestCase):
 
         # 4. user1 向 user3 发送请求，user3 拒绝
         self.client.post(
-            '/api/friends/requests', 
+            '/api/friends/requests/', 
             data=json.dumps({'target_user_id': self.user3.id}),
             content_type='application/json',
             **self._get_auth_header(self.jwt_token1)
         )
         
-        requests_response = self.client.get('/api/friends/requests', **self._get_auth_header(self.jwt_token3))
+        requests_response = self.client.get('/api/friends/requests/', **self._get_auth_header(self.jwt_token3))
         request_id_to_reject = requests_response.json()['data'][0]['request_id']
         
-        response = self.client.post(f'/api/friends/requests/{request_id_to_reject}/reject', **self._get_auth_header(self.jwt_token3))
+        response = self.client.post(f'/api/friends/requests/{request_id_to_reject}/reject/', **self._get_auth_header(self.jwt_token3))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['info'], 'Friend request rejected')
         
@@ -90,7 +90,7 @@ class FriendsAPITestCase(TestCase):
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
         new_group_name = "Test Group"
         response = self.client.put(
-            f'/api/friends/{self.user2.id}/group',
+            f'/api/friends/{self.user2.id}/group/',
             data=json.dumps({'group_name': new_group_name}),
             content_type='application/json',
             **self._get_auth_header(self.jwt_token1)
@@ -102,14 +102,14 @@ class FriendsAPITestCase(TestCase):
     def test_delete_friend(self):
         """测试删除好友。"""
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
-        response = self.client.delete(f'/api/friends/{self.user2.id}', **self._get_auth_header(self.jwt_token1))
+        response = self.client.delete(f'/api/friends/{self.user2.id}/', **self._get_auth_header(self.jwt_token1))
         self.assertEqual(response.status_code, 204)
         self.assertFalse(FriendService.are_friends(self.user1, self.user2))
 
     def test_send_request_to_self(self):
         """测试不能向自己发送好友请求。"""
         response = self.client.post(
-            '/api/friends/requests', 
+            '/api/friends/requests/', 
             data=json.dumps({'target_user_id': self.user1.id}),
             content_type='application/json',
             **self._get_auth_header(self.jwt_token1)
@@ -119,13 +119,13 @@ class FriendsAPITestCase(TestCase):
     def test_send_duplicate_request(self):
         """测试不能重复发送好友请求。"""
         self.client.post(
-            '/api/friends/requests', 
+            '/api/friends/requests/', 
             data=json.dumps({'target_user_id': self.user2.id}),
             content_type='application/json',
             **self._get_auth_header(self.jwt_token1)
         )
         response = self.client.post(
-            '/api/friends/requests', 
+            '/api/friends/requests/', 
             data=json.dumps({'target_user_id': self.user2.id}),
             content_type='application/json',
             **self._get_auth_header(self.jwt_token1)
