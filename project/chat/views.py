@@ -90,7 +90,7 @@ def conversation_settings(req: HttpRequest, conv_id: int):
     try:
         participant = ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(404, "Conversation not found")
+        return request_failed(404, "Conversation not found", status_code=404)  
 
     body = json.loads(req.body.decode("utf-8"))
     is_pinned = body.get("is_pinned")
@@ -112,7 +112,7 @@ def conversation_messages(req: HttpRequest, conv_id: int):
     try:
         ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "Permission denied")
+        return request_failed(403, "Permission denied", status_code=403)  
 
     if req.method == "GET":
         # TODO: 分页、筛选获取历史聊天记录
@@ -154,9 +154,9 @@ def group_manage(req: HttpRequest):
         try:
             other_user = User.objects.get(id=mid)
             if not FriendService.are_friends(req.user, other_user):
-                return request_failed(400, f"User {mid} is not your friend.")
+                return request_failed(400, f"User {mid} is not your friend.", status_code=400)  
         except User.DoesNotExist:
-            return request_failed(400, f"User {mid} does not exist.")
+            return request_failed(400, f"User {mid} does not exist.", status_code=400)          
 
     # 创建群聊和参与者
     conv = Conversation.objects.create(is_group=True, name=group_name)
@@ -186,7 +186,7 @@ def group_detail(req: HttpRequest, group_id: int):
         # 验证用户是否是成员
         ConversationParticipant.objects.get(conversation=conv, user=req.user)
     except (Conversation.DoesNotExist, ConversationParticipant.DoesNotExist):
-        return request_failed(404, "Group not found or permission denied")
+        return request_failed(404, "Group not found or permission denied", status_code=404)  
 
     members = ConversationParticipant.objects.filter(conversation=conv).select_related('user')
     announcements = GroupAnnouncement.objects.filter(conversation=conv).order_by('-created_at')
@@ -207,7 +207,7 @@ def group_members(req: HttpRequest, group_id: int):
     try:
         user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "You are not in this group.")
+        return request_failed(403, "You are not in this group.", status_code=403)  
 
     if req.method == "POST": # 邀请
         body = json.loads(req.body.decode("utf-8"))
@@ -222,7 +222,7 @@ def group_members(req: HttpRequest, group_id: int):
         return request_success(info="Members invited")
 
     if user_part.role not in ['owner', 'admin']:
-        return request_failed(3, "Permission denied")
+        return request_failed(3, "Permission denied", status_code=403)  
 
     body = json.loads(req.body.decode("utf-8"))
     target_user_id = require(body, "user_id", "int")
@@ -231,19 +231,19 @@ def group_members(req: HttpRequest, group_id: int):
         try:
             part_to_delete = ConversationParticipant.objects.get(conversation_id=group_id, user_id=target_user_id)
             if user_part.role == 'admin' and part_to_delete.role != 'member':
-                return request_failed(3, "Admin can only remove members.")
+                return request_failed(3, "Admin can only remove members.", status_code=403)  
             part_to_delete.delete()
             return request_success(info="Member removed")
         except ConversationParticipant.DoesNotExist:
-            return request_failed(404, "Member not found")
+            return request_failed(404, "Member not found", status_code=404)  
 
     if req.method == "PUT": # 权限变更
         if user_part.role != 'owner':
-            return request_failed(3, "Only owner can change roles.")
+            return request_failed(3, "Only owner can change roles.", status_code=403)  
         
         new_role = require(body, "role", "string")
         if new_role not in ['admin', 'member', 'owner']:
-            return request_failed(-2, "Invalid role")
+            return request_failed(-2, "Invalid role", status_code=400)  
 
         try:
             part_to_update = ConversationParticipant.objects.get(conversation_id=group_id, user_id=target_user_id)
@@ -254,7 +254,7 @@ def group_members(req: HttpRequest, group_id: int):
             part_to_update.save()
             return request_success(info="Role updated")
         except ConversationParticipant.DoesNotExist:
-            return request_failed(404, "Member not found")
+            return request_failed(404, "Member not found", status_code=404)  
 
     return BAD_METHOD
 
@@ -270,11 +270,11 @@ def group_quit(req: HttpRequest, group_id: int):
         part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
         # 如果是群主退出，需要先转让群主
         if part.role == 'owner' and ConversationParticipant.objects.filter(conversation_id=group_id).count() > 1:
-            return request_failed(400, "Owner must transfer ownership before leaving.")
+            return request_failed(400, "Owner must transfer ownership before leaving.", status_code=400)  
         part.delete()
         return HttpResponse(status=204)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(404, "You are not in this group.")
+        return request_failed(404, "You are not in this group.", status_code=404)  
 
 
 @csrf_exempt
@@ -287,9 +287,9 @@ def group_announcements(req: HttpRequest, group_id: int):
     try:
         user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
         if user_part.role not in ['owner', 'admin']:
-            return request_failed(3, "Permission denied")
+            return request_failed(3, "Permission denied", status_code=403)  
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "You are not in this group.")
+        return request_failed(403, "You are not in this group.", status_code=403)  
 
     body = json.loads(req.body.decode("utf-8"))
     content = require(body, "content", "string")
