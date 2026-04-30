@@ -59,7 +59,7 @@ class ChatAPITestCase(TestCase):
 
     def _get_jwt_token(self, email, password):
         """登录并返回 JWT token，打印登录信息"""
-        response = self.client.post('/api/auth/login/',
+        response = self.client.post('/api/auth/login',
                                     data=json.dumps({'email': email, 'password': password}),
                                     content_type='application/json')
         print(f"LOGIN: {response.status_code} {response.content}")
