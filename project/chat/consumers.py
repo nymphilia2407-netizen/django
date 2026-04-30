@@ -25,7 +25,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         for room_id in room_ids:
             group_name = f"room_{room_id}"
             self.room_groups.append(group_name)
-
             await self.channel_layer.group_add(
                 group_name,
                 self.channel_name
@@ -66,8 +65,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         except Exception as e:
             await self.send_error(str(e))
 
-    # 发送消息
-   async def handle_send_message(self, data):
+    # 发送消息 (⭐ 修正了这里的缩进，现在前面是 4 个空格)
+    async def handle_send_message(self, data):
         conv_id = data.get("conversation_id")
         content = data.get("content")
         reply_to_id = data.get("reply_to_id")
@@ -159,7 +158,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             )
         except Conversation.DoesNotExist:
             return None
-
 
     @database_sync_to_async
     def mark_as_read(self, conv_id, last_message_id):
