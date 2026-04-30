@@ -4,6 +4,8 @@
 coverage-reports/
 xunit-reports/
 
-__pycache__/
+**/__pycache__/
 *.py[cod]
 *.pyo
+
+db.sqlite3
