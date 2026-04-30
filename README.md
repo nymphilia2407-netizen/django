@@ -71,10 +71,10 @@
 4.  **运行开发服务器**
 
     ```bash
-    python3 manage.py runserver
+    python3 manage.py runserver 0.0.0.0:80
     ```
 
-    服务将默认运行在 `http://127.0.0.1:80/`。
+    服务将监听在 `http://127.0.0.1:80/`。
 
 ## 运行测试
 
