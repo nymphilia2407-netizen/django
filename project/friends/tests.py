@@ -104,7 +104,7 @@ class FriendsAPITestCase(TestCase):
     def test_get_friend_list(self):
         """测试获取好友列表。"""
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
-        response = self.client.get('/api/friends', **self._get_auth_header(self.jwt_token1))
+        response = self.client.get('/api/friends/', **self._get_auth_header(self.jwt_token1))
         print("FRIEND LIST:", response.status_code, response.json())
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()['data']), 1)
@@ -165,6 +165,6 @@ class FriendsAPITestCase(TestCase):
 
     def test_unauthenticated_access(self):
         """测试未认证用户访问受保护的端点。"""
-        response = self.client.get('/api/friends')
+        response = self.client.get('/api/friends/')
         print("UNAUTH:", response.status_code)
         self.assertEqual(response.status_code, 401)

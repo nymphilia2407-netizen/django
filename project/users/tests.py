@@ -7,11 +7,12 @@ class UserAuthAPITestCase(TestCase):
     def setUp(self):
         """初始化测试环境"""
         self.client = Client()
-        self.register_url = '/api/auth/register'
-        self.login_url = '/api/auth/login'
-        self.logout_url = '/api/auth/logout'
-        self.profile_url = '/api/users/me'
-        self.search_url = '/api/users/search'
+        # 所有 URL 末尾加上斜杠，以匹配路由定义
+        self.register_url = '/api/auth/register/'
+        self.login_url = '/api/auth/login/'
+        self.logout_url = '/api/auth/logout/'
+        self.profile_url = '/api/users/me/'
+        self.search_url = '/api/users/search/'
 
         # 创建一个测试用户
         self.user_data = {
@@ -32,6 +33,7 @@ class UserAuthAPITestCase(TestCase):
             data=json.dumps(self.user_data),
             content_type='application/json'
         )
+        print("REGISTER:", response.status_code, response.content)
         self.assertEqual(response.status_code, 201) # API 文档要求返回 201
         resp_json = response.json()
         self.assertEqual(resp_json['code'], 0)
@@ -47,13 +49,15 @@ class UserAuthAPITestCase(TestCase):
             data=json.dumps(self.user_data),
             content_type='application/json'
         )
+        print("REGISTER (duplicate):", response.status_code, response.content)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['code'], 1002)
 
     def test_login_success(self):
         """测试用户成功登录"""
         # 先注册一个用户
-        self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        print("REGISTER (pre-login):", reg_resp.status_code, reg_resp.content)
         
         login_data = {
             'email': self.user_data['email'],
@@ -64,6 +68,7 @@ class UserAuthAPITestCase(TestCase):
             data=json.dumps(login_data),
             content_type='application/json'
         )
+        print("LOGIN:", response.status_code, response.content)
         self.assertEqual(response.status_code, 200)
         resp_json = response.json()
         self.assertEqual(resp_json['code'], 0)
@@ -73,7 +78,7 @@ class UserAuthAPITestCase(TestCase):
     def test_login_fail(self):
         """测试无效凭证登录"""
         login_data = {
-            'email': self.user_data['email'],
+            'email': 'existing@example.com',
             'password': 'wrongpassword'
         }
         response = self.client.post(
@@ -81,32 +86,39 @@ class UserAuthAPITestCase(TestCase):
             data=json.dumps(login_data),
             content_type='application/json'
         )
+        print("LOGIN (fail):", response.status_code, response.content)
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()['code'], 1003)
 
     def test_logout_success(self):
         """测试用户成功登出"""
-        self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        print("REGISTER (pre-logout):", reg_resp.status_code, reg_resp.content)
         login_resp = self.client.post(self.login_url, data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}), content_type='application/json')
+        print("LOGIN (pre-logout):", login_resp.status_code, login_resp.content)
         token = login_resp.json()['data']['token']
 
         response = self.client.post(
             self.logout_url,
             HTTP_AUTHORIZATION=f'Bearer {token}'
         )
+        print("LOGOUT:", response.status_code, response.content)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['code'], 0)
 
     def test_get_user_profile_success(self):
         """测试成功获取用户信息"""
-        self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        print("REGISTER (pre-get-profile):", reg_resp.status_code, reg_resp.content)
         login_resp = self.client.post(self.login_url, data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}), content_type='application/json')
+        print("LOGIN (pre-get-profile):", login_resp.status_code, login_resp.content)
         token = login_resp.json()['data']['token']
 
         response = self.client.get(
             self.profile_url,
             HTTP_AUTHORIZATION=f'Bearer {token}'
         )
+        print("GET PROFILE:", response.status_code, response.content)
         self.assertEqual(response.status_code, 200)
         resp_json = response.json()
         self.assertEqual(resp_json['code'], 0)
@@ -115,13 +127,16 @@ class UserAuthAPITestCase(TestCase):
     def test_get_user_profile_no_auth(self):
         """测试未授权获取用户信息"""
         response = self.client.get(self.profile_url)
+        print("GET PROFILE (no auth):", response.status_code, response.content)
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()['code'], 2)
 
     def test_update_user_profile_success(self):
         """测试成功更新用户信息及密码"""
-        self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        print("REGISTER (pre-update):", reg_resp.status_code, reg_resp.content)
         login_resp = self.client.post(self.login_url, data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}), content_type='application/json')
+        print("LOGIN (pre-update):", login_resp.status_code, login_resp.content)
         token = login_resp.json()['data']['token']
 
         update_data = {
@@ -136,6 +151,7 @@ class UserAuthAPITestCase(TestCase):
             content_type='application/json',
             HTTP_AUTHORIZATION=f'Bearer {token}'
         )
+        print("UPDATE PROFILE:", response.status_code, response.content)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['code'], 0)
 
@@ -147,27 +163,33 @@ class UserAuthAPITestCase(TestCase):
 
     def test_delete_user_account(self):
         """测试注销当前用户"""
-        self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        print("REGISTER (pre-delete):", reg_resp.status_code, reg_resp.content)
         login_resp = self.client.post(self.login_url, data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}), content_type='application/json')
+        print("LOGIN (pre-delete):", login_resp.status_code, login_resp.content)
         token = login_resp.json()['data']['token']
 
         response = self.client.delete(
             self.profile_url,
             HTTP_AUTHORIZATION=f'Bearer {token}'
         )
+        print("DELETE ACCOUNT:", response.status_code, response.content if response.content else b"<empty>")
         self.assertEqual(response.status_code, 204)
         self.assertFalse(User.objects.filter(email=self.user_data['email']).exists())
 
     def test_search_users(self):
         """测试搜索用户"""
-        self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        print("REGISTER (pre-search):", reg_resp.status_code, reg_resp.content)
         login_resp = self.client.post(self.login_url, data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}), content_type='application/json')
+        print("LOGIN (pre-search):", login_resp.status_code, login_resp.content)
         token = login_resp.json()['data']['token']
 
         response = self.client.get(
             f"{self.search_url}?q=existing",
             HTTP_AUTHORIZATION=f'Bearer {token}'
         )
+        print("SEARCH USERS:", response.status_code, response.content)
         self.assertEqual(response.status_code, 200)
         resp_json = response.json()
         self.assertEqual(resp_json['code'], 0)

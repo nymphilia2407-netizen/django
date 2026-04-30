@@ -22,6 +22,10 @@ def register(req: HttpRequest):
     password = require(body, "password", "string")
     email = require(body, "email", "string")
 
+    # 检查用户名是否已存在
+    # if User.objects.filter(username=username).exists():
+    #    return request_failed(1001, "Username already exists", status_code=400)
+    
     # 检查邮箱是否已存在
     if User.objects.filter(email=email).exists():
         return request_failed(1002, "Email has been registered", status_code=400)
@@ -64,7 +68,6 @@ def login(req: HttpRequest):
     })
 
 @csrf_exempt
-@CheckRequire
 def logout(req: HttpRequest):
     """用户登出"""
     if req.method != "POST":
@@ -109,6 +112,10 @@ def user_profile(req: HttpRequest):
 
         old_password = body.get("old_password")
         new_password = body.get("password")
+        if new_password and not old_password:
+            return request_failed(-2, "Old password required to change password", status_code=400)
+        if old_password and not new_password:
+            return request_failed(-2, "New password required to change password", status_code=400)
         if old_password and new_password:
             if not user.check_password(old_password):
                 return request_failed(1004, "Invalid old password", status_code=400)
@@ -154,7 +161,8 @@ def search_users(req: HttpRequest):
     data = [
         {
             "user_id": u.id,
-            "username": u.username
+            "username": u.username,
+            "avatar": getattr(u, "avatar", "") or ""
         }
         for u in users
     ]
