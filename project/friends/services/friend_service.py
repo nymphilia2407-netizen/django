@@ -55,14 +55,14 @@ class FriendService:
 
         # 防止重复创建 ChatRoom（关键优化）
         room = ChatRoom.objects.filter(
-            members=friendship.from_user
+            users=friendship.from_user
         ).filter(
-            members=friendship.to_user
+            users=friendship.to_user
         ).first()
 
         if not room:
             room = ChatRoom.objects.create()
-            room.members.add(friendship.from_user, friendship.to_user)
+            room.users.add(friendship.from_user, friendship.to_user)
 
         return friendship
 
