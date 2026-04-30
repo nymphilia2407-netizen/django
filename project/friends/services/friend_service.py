@@ -3,7 +3,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from friends.models import Friendship
-from chat.models import ChatRoom
+from chat.models import Conversation 
 
 class FriendService:
 
@@ -49,15 +49,19 @@ class FriendService:
         friendship.status = 'accepted'
         friendship.save()
 
-        room = ChatRoom.objects.filter(
-            members=friendship.from_user
+        # 检查是否已存在私聊房间
+        room = Conversation.objects.filter(  # Changed from ChatRoom
+            is_group=False
         ).filter(
-            members=friendship.to_user
+            users=friendship.from_user
+        ).filter(
+            users=friendship.to_user
         ).first()
 
+        # 如果不存在，则创建
         if not room:
-            room = ChatRoom.objects.create()
-            room.members.add(friendship.from_user, friendship.to_user)
+            room = Conversation.objects.create(is_group=False)  # Changed from ChatRoom
+            room.users.add(friendship.from_user, friendship.to_user)
 
         return friendship
 

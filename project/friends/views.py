@@ -1,5 +1,5 @@
 import json
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
@@ -47,8 +47,8 @@ def get_friend_list(req: HttpRequest):
         {
             "user_id": item["user"].id,
             "username": item["user"].username,
+            "avatar": getattr(item["user"], "avatar", str(item["user"].avatar) if hasattr(item["user"], "avatar") else ""),
             "group_name": item["group_name"]
-            "avatar": getattr(item["user"], "avatar", str(item["user"].avatar) if hasattr(item["user"], "avatar") else "")
         }
         for item in friends_data
     ]
@@ -57,14 +57,13 @@ def get_friend_list(req: HttpRequest):
 
 
 @csrf_exempt
-@CheckRequire
+@CheckRequire # This view needs the decorator
 @jwt_required
 def change_friend_group(req: HttpRequest, friend_id: int):
     if req.method != "PUT":
         return BAD_METHOD
         
-    body = json.loads(req.body.decode("utf-8"))
-    group_name = require(body, "group_name", "string")
+    group_name = require(req.json_data, "group_name", "string")
     
     try:
         FriendService.change_group_name(req.user, friend_id, group_name)
@@ -74,14 +73,13 @@ def change_friend_group(req: HttpRequest, friend_id: int):
 
 
 @csrf_exempt
-@CheckRequire
+@CheckRequire # This view needs the decorator
 @jwt_required
 def send_friend_request(req: HttpRequest):
     if req.method != "POST":
         return BAD_METHOD
 
-    body = json.loads(req.body.decode("utf-8"))
-    target_user_id = require(body, "target_user_id", "int")
+    target_user_id = require(req.json_data, "target_user_id", "int")
 
     try:
         to_user = User.objects.get(id=target_user_id)
@@ -90,7 +88,7 @@ def send_friend_request(req: HttpRequest):
 
     try:
         FriendService.send_request(req.user, to_user)
-        return request_success(info="Friend request sent", status_code=202)
+        return JsonResponse({"code": 0, "info": "Friend request sent"}, status=202)
     except ValueError as e:
         return request_failed(400, str(e))
 
@@ -148,26 +146,28 @@ def reject_friend_request(req: HttpRequest, request_id: int):
 
 
 @csrf_exempt
-@CheckRequire
+# @CheckRequire # REMOVE decorator from this view
 @jwt_required
-def delete_friend(req: HttpRequest, user_id: int):
+def delete_friend(req: HttpRequest, friend_id: int):
     if req.method != "DELETE":
         return BAD_METHOD
 
     try:
-        other_user = User.objects.get(id=user_id)
+        other_user = User.objects.get(id=friend_id)
     except User.DoesNotExist:
         return request_failed(404, "User not found")
 
     try:
         FriendService.delete_friend(req.user, other_user)
-        return request_success(info="Friend deleted")
+        return HttpResponse(status=204)
     except ValueError as e:
         return request_failed(400, str(e))
 
+
 @csrf_exempt
+@jwt_required
 def friend_requests_dispatch(req: HttpRequest):
-    """基于请求方法分发处理相同的资源路径"""
+    """基于请求方法分发处理相同的资源路径 /api/friends/requests"""
     if req.method == "GET":
         return get_received_requests(req)
     elif req.method == "POST":
