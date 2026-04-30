@@ -67,6 +67,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def handle_send_message(self, data):
         room_id = data.get("conversation_id")
         content = data.get("content")
+        client_id = data.get("client_id")  # 可选的客户端临时 id，用于前端乐观更新对齐
 
         if not room_id or not content:
             await self.send_error("Invalid parameters")
@@ -85,6 +86,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "content": message.content,
             "created_at": str(message.created_at)
         }
+
+        # 如果前端提供了 client_id，回传以便前端替换临时消息
+        if client_id:
+            payload["client_id"] = client_id
 
         # 房间广播
         await self.channel_layer.group_send(
@@ -105,12 +110,30 @@ class ChatConsumer(AsyncWebsocketConsumer):
             return
 
         await self.mark_as_read(room_id, last_message_id)
+        # 广播已读回执给房间内其他成员
+        await self.channel_layer.group_send(
+            f"room_{room_id}",
+            {
+                "type": "message_read",
+                "data": {
+                    "conversation_id": room_id,
+                    "reader_id": self.user.id,
+                    "last_message_id": last_message_id,
+                }
+            }
+        )
 
     # 推送到客户端
     async def chat_message(self, event):
         await self.send(text_data=json.dumps({
             "type": "new_message",
             "data": event["message"]
+        }))
+
+    async def message_read(self, event):
+        await self.send(text_data=json.dumps({
+            "type": "read_receipt",
+            "data": event.get("data", {})
         }))
 
     # 错误返回
