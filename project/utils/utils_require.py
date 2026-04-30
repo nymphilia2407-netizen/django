@@ -1,29 +1,40 @@
 from functools import wraps
+import json
+from django.http import HttpRequest
 
 from utils.utils_request import request_failed
 
 MAX_CHAR_LENGTH = 255
 
 # A decorator function for processing `require` in view function.
-def CheckRequire(check_fn):
-    @wraps(check_fn)
-    def decorated(*args, **kwargs):
+class CheckRequire:
+    def __init__(self, func) -> None:
+        self.func = func
+
+    def __call__(self, req: HttpRequest, *args, **kwargs):
+        # Initialize json_data to an empty dict
+        req.json_data = {}
         try:
-            return check_fn(*args, **kwargs)
+            # Only parse body for methods that typically have one
+            if req.method in ['POST', 'PUT', 'PATCH']:
+                if req.body:
+                    req.json_data = json.loads(req.body.decode('utf-8'))
+            
+            return self.func(req, *args, **kwargs)
+        except json.JSONDecodeError:
+            return request_failed(-2, "Invalid JSON format")
         except Exception as e:
-            # Handle exception e
-            error_code = -2 if len(e.args) < 2 else e.args[1]
-            return request_failed(error_code, e.args[0], 400)  # Refer to below
-    return decorated
+            # This will catch errors from the `require` function if a key is missing
+            return request_failed(-2, str(e))
 
 
 # Here err_code == -2 denotes "Error in request body"
 # And err_code == -1 denotes "Error in request URL parsing"
-def require(body, key, type="string", err_msg=None, err_code=-2):
-    
-    if key not in body.keys():
-        raise KeyError(err_msg if err_msg is not None 
-                       else f"Invalid parameters. Expected `{key}`, but not found.", err_code)
+def require(body: dict, key: str, type: str, default=None, err_msg=None):
+    if key not in body:
+        if default is not None:
+            return default
+        raise ValueError(err_msg or f"'{key}' is required")
     
     val = body[key]
     
@@ -32,31 +43,23 @@ def require(body, key, type="string", err_msg=None, err_code=-2):
     
     if type == "int":
         try:
-            val = int(val)
-            return val
-        except:
-            raise KeyError(err_msg, err_code)
+            return int(val)
+        except (ValueError, TypeError):
+            raise ValueError(err_msg) # 改为 ValueError
     
     elif type == "float":
         try:
-            val = float(val)
-            return val
-        except:
-            raise KeyError(err_msg, err_code)
+            return float(val)
+        except (ValueError, TypeError):
+            raise ValueError(err_msg) # 改为 ValueError
     
     elif type == "string":
-        try:
-            val = str(val)
-            return val
-        except:
-            raise KeyError(err_msg, err_code)
+        return str(val) # str() 不太可能失败，但保持一致
     
     elif type == "list":
-        try:
-            assert isinstance(val, list)
-            return val
-        except:
-            raise KeyError(err_msg, err_code)
+        if not isinstance(val, list):
+            raise ValueError(err_msg) # 改为 ValueError
+        return val
 
     else:
-        raise NotImplementedError(f"Type `{type}` not implemented.", err_code)
+        raise NotImplementedError(f"Type `{type}` not implemented.")
