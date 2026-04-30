@@ -43,7 +43,7 @@ def get_friend_list(req:HttpRequest):
         {
             "user_id":item["user"].id,
             "username":item["user"].username,
-            "avatar":getattr(item["user"],"avatar",""),
+            "avatar": (item["user"].avatar or ""),
             "group_name":item["group_name"]
         }
         for item in friends_data
@@ -102,7 +102,7 @@ def get_received_requests(req:HttpRequest):
             "from_user":{
                 "user_id":r.from_user.id,
                 "username":r.from_user.username,
-                "avatar":getattr(r.from_user,"avatar","")
+                "avatar": (r.from_user.avatar or "")
             },
             "created_at":r.created_at.isoformat()
         }
