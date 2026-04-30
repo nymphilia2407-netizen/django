@@ -22,7 +22,7 @@ class FriendsAPITestCase(TestCase):
     def _get_jwt_token(self, email, password):
         """辅助函数，用于登录并获取JWT令牌。"""
         response = self.client.post(
-            '/api/auth/login/', 
+            '/api/auth/login', 
             data=json.dumps({'email': email, 'password': password}),
             content_type='application/json'
         )
