@@ -3,3 +3,7 @@
 .coverage
 coverage-reports/
 xunit-reports/
+
+__pycache__/
+*.py[cod]
+*.pyo
