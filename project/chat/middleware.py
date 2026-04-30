@@ -1,11 +1,10 @@
 from urllib.parse import parse_qs
 from channels.middleware import BaseMiddleware
 from django.contrib.auth.models import AnonymousUser
-from django.conf import settings
-import jwt
 
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
+from utils.utils_jwt import check_jwt_token
 
 User = get_user_model()
 
@@ -38,25 +37,20 @@ class JWTAuthMiddleware(BaseMiddleware):
 
             token = token_list[0]
 
-            # 解码 JWT（增加异常区分）
-            payload = jwt.decode(
-                token,
-                settings.SECRET_KEY,
-                algorithms=["HS256"]
-            )
+            # 与 HTTP 接口复用同一 JWT 校验逻辑，避免标准 JWT 与自定义 JWT 不一致
+            payload = check_jwt_token(token)
+            if payload is None:
+                scope["user"] = AnonymousUser()
+                return await super().__call__(scope, receive, send)
 
             user_id = payload.get("user_id")
+            if not user_id and isinstance(payload.get("data"), dict):
+                user_id = payload["data"].get("user_id")
 
             if not user_id:
                 scope["user"] = AnonymousUser()
             else:
                 scope["user"] = await get_user(user_id)
-
-        except jwt.ExpiredSignatureError:
-            scope["user"] = AnonymousUser()
-
-        except jwt.InvalidTokenError:
-            scope["user"] = AnonymousUser()
 
         except Exception:
             scope["user"] = AnonymousUser()
