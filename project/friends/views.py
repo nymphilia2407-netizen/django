@@ -84,7 +84,12 @@ def send_friend_request(req:HttpRequest):
 
     try:
         FriendService.send_request(req.user,to_user)
-        return request_success(info="Friend request sent")
+        return HttpResponse(
+            json.dumps({"code": 0, "info": "Friend request sent"}),
+            status=202,
+            content_type="application/json"
+        )
+        # 按照API文档似乎这里应该返回202而不是200? ——WR
     except ValueError as e:
         return request_failed(-2,str(e),400)
 

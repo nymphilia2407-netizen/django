@@ -23,7 +23,13 @@ class FriendService:
 
         if existing:
             if existing.status=='pending':
-                raise ValueError("请求已存在")
+                if existing.to_user==from_user:
+                    existing.status='accepted'
+                    existing.save()
+                    FriendService._create_private_chat(from_user, to_user)
+                    return existing
+                else:
+                    raise ValueError("请求已存在")
             elif existing.status=='accepted':
                 raise ValueError("已经是好友")
             elif existing.status=='rejected':
