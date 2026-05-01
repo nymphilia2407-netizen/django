@@ -1,6 +1,7 @@
 workflow:
   rules:
     - if: '$CI_COMMIT_BRANCH == "container-settings"'
+    - if: '$CI_COMMIT_BRANCH == "master"'
     - when: never
 
 stages:
