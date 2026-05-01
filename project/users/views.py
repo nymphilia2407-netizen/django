@@ -101,7 +101,10 @@ def user_profile(req: HttpRequest):
             "user_id": user.id,
             "username": user.username,
             "email": user.email,
-            "avatar": user.avatar
+            "avatar": user.avatar,
+            "birthday": user.birthday,
+            "address": user.address,
+            "signature": user.signature
         })
     
     if req.method == "PUT":
@@ -131,6 +134,18 @@ def user_profile(req: HttpRequest):
         new_avatar = body.get("avatar")
         if new_avatar is not None:
             user.avatar = new_avatar
+
+        new_birthday = body.get("birthday")
+        if new_birthday is not None:
+            user.birthday = new_birthday
+
+        new_address = body.get("address")
+        if new_address is not None:
+            user.address = new_address
+            
+        new_signature = body.get("signature")
+        if new_signature is not None:
+            user.signature = new_signature
             
         user.save()
         return JsonResponse({"code": 0, "info": "Profile updated"})
@@ -159,7 +174,8 @@ def search_users(req: HttpRequest):
         {
             "user_id": u.id,
             "username": u.username,
-            "avatar": getattr(u, "avatar", "") or ""
+            "avatar": getattr(u, "avatar", "") or "",
+            "signature": getattr(u, "signature", "") or ""
         }
         for u in users
     ]

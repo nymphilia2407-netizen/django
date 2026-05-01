@@ -13,6 +13,11 @@ class User(AbstractUser):
     email = models.EmailField(unique=True, verbose_name='邮箱')
     avatar = models.TextField(blank=True, null=True, verbose_name='头像链接')
 
+    birthday = models.DateField(null=True, blank=True, verbose_name='生日')
+    address = models.CharField(max_length=255, blank=True, verbose_name='住址')
+    signature = models.CharField(max_length=255, blank=True, verbose_name='个性签名')
+
+
     # USERNAME_FIELD 指定用于登录的字段
     USERNAME_FIELD = 'email'
     # REQUIRED_FIELDS 指定创建超级用户时必须填写的字段
