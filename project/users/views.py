@@ -10,6 +10,9 @@ from utils.utils_jwt import generate_jwt_token, check_jwt_token
 from utils.utils_require import CheckRequire, require
 from .models import User
 
+# 前端限制原图约 4MB；Base64 data URL 更长，这里限制整段字符串长度
+MAX_AVATAR_DATA_URL_LEN = 6 * 1024 * 1024
+
 @csrf_exempt
 @CheckRequire
 def register(req: HttpRequest):
@@ -23,18 +26,28 @@ def register(req: HttpRequest):
     email = require(body, "email", "string")
 
     # 检查用户名是否已存在
-    # if User.objects.filter(username=username).exists():
-    #    return request_failed(1001, "Username already exists", status_code=400)
+    if User.objects.filter(username=username).exists():
+        return request_failed(1001, "Username already exists", status_code=400)
     
     # 检查邮箱是否已存在
     if User.objects.filter(email=email).exists():
         return request_failed(1002, "Email has been registered", status_code=400)
 
+    avatar = body.get("avatar")
+    if avatar is not None:
+        if not isinstance(avatar, str):
+            return request_failed(-2, "Invalid avatar", status_code=400)
+        if len(avatar) > MAX_AVATAR_DATA_URL_LEN:
+            return request_failed(-2, "Avatar data too large", status_code=400)
+    else:
+        avatar = ""
+
     # 创建用户，密码必须哈希后存储
     user = User.objects.create(
         username=username,
         password=make_password(password),
-        email=email
+        email=email,
+        avatar=avatar,
     )
     
     return JsonResponse({"code": 0, "info": "User created successfully"}, status=201)
@@ -50,7 +63,6 @@ def login(req: HttpRequest):
     email = require(body, "email", "string")
     password = require(body, "password", "string")
     
-    # 假设使用邮箱登录，此时若使用默认 authenticate 可能需要修改 Backend 或者自行校验
     user = User.objects.filter(email=email).first()
     
     if not user or not user.check_password(password):
@@ -61,7 +73,8 @@ def login(req: HttpRequest):
     return request_success(data={
         "token": token,
         "user_id": user.id,
-        "username": user.username
+        "username": user.username,
+        "avatar": user.avatar or "",
     })
 
 @csrf_exempt
@@ -101,7 +114,7 @@ def user_profile(req: HttpRequest):
             "user_id": user.id,
             "username": user.username,
             "email": user.email,
-            "avatar": user.avatar,
+            "avatar": user.avatar or "",
             "birthday": user.birthday,
             "address": user.address,
             "signature": user.signature
@@ -133,6 +146,10 @@ def user_profile(req: HttpRequest):
 
         new_avatar = body.get("avatar")
         if new_avatar is not None:
+            if not isinstance(new_avatar, str):
+                return request_failed(-2, "Invalid avatar", status_code=400)
+            if len(new_avatar) > MAX_AVATAR_DATA_URL_LEN:
+                return request_failed(-2, "Avatar data too large", status_code=400)
             user.avatar = new_avatar
 
         new_birthday = body.get("birthday")
@@ -159,17 +176,43 @@ def user_profile(req: HttpRequest):
 @csrf_exempt
 @CheckRequire
 def search_users(req: HttpRequest):
-    """搜索用户"""
+    """搜索用户：支持 q（用户名模糊）或 email（邮箱精确，忽略大小写）；排除自己与已是好友的用户。"""
     if req.method != "GET":
         return BAD_METHOD
-        
+
     auth_header = req.headers.get('Authorization')
-    if not auth_header or check_jwt_token(auth_header) is None:
+    payload = check_jwt_token(auth_header) if auth_header else None
+    if payload is None:
         return request_failed(2, "Invalid or expired JWT", status_code=401)
-        
-    keyword = req.GET.get('q', '')
-    users = User.objects.filter(username__icontains=keyword) if keyword else []
-    
+
+    user_id = payload.get('user_id')
+    if not user_id:
+        return request_failed(2, "Invalid or expired JWT", status_code=401)
+
+    try:
+        current_user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return request_failed(2, "Invalid or expired JWT", status_code=401)
+
+    from friends.services.friend_service import FriendService
+
+    email = (req.GET.get('email') or '').strip()
+    keyword = (req.GET.get('q') or '').strip()
+
+    if email:
+        base = User.objects.filter(email__iexact=email)
+    elif keyword:
+        base = User.objects.filter(username__icontains=keyword)
+    else:
+        return request_success(data=[])
+
+    friend_ids = [u.id for u in FriendService.get_friends(current_user)]
+    users = list(
+        base.exclude(id=current_user.id)
+        .exclude(id__in=friend_ids)
+        .order_by('username')[:50]
+    )
+
     data = [
         {
             "user_id": u.id,

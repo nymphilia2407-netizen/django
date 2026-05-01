@@ -94,7 +94,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "sender": {
                         "user_id": self.user.id,
                         "username": self.user.username,
-                        "avatar": str(self.user.avatar) if hasattr(self.user, 'avatar') else ""
+                        "avatar": str(self.user.avatar) if hasattr(self.user, 'avatar') and self.user.avatar else ""
                     },
                     "content": message.content,
                     "timestamp": message.timestamp.isoformat(),
@@ -102,7 +102,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         "message_id": message.reply_to.id,
                         "sender_username": message.reply_to.sender.username,
                         "content": message.reply_to.content
-                    } if message.reply_to else None
+                    } if message.reply_to else None,
+                    # 如果前端提供了 client_id，回传以便前端替换临时消息
+                    "client_id": client_id if client_id else None
                 }
             }
         )
