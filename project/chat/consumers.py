@@ -84,7 +84,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "conversation_id": room_id,
             "sender_id": self.user.id,
             "content": message.content,
-            "created_at": str(message.created_at)
+            "created_at": message.created_at.isoformat(),
         }
 
         # 如果前端提供了 client_id，回传以便前端替换临时消息

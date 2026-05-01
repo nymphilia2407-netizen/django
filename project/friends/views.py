@@ -1,5 +1,6 @@
 import json
-from django.http import HttpRequest
+from django.http import HttpRequest, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
@@ -48,6 +49,7 @@ def jwt_required(view_func):
 
 
 # 获取好友列表
+@csrf_exempt
 @CheckRequire
 @jwt_required
 def get_friend_list(req: HttpRequest):
@@ -60,7 +62,8 @@ def get_friend_list(req: HttpRequest):
     data = [
         {
             "user_id": u.id,
-            "username": u.username
+            "username": u.username,
+            "avatar": u.avatar or "",
         }
         for u in friends
     ]
@@ -68,7 +71,34 @@ def get_friend_list(req: HttpRequest):
     return request_success(data=data)
 
 
+# 获取我发出的、仍为 pending 的好友请求（用于前端「已发送」状态）
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def get_sent_requests(req: HttpRequest):
+
+    if req.method != "GET":
+        return BAD_METHOD
+
+    pending = FriendService.get_sent_requests(req.user)
+
+    data = [
+        {
+            "request_id": r.id,
+            "to_user": {
+                "user_id": r.to_user.id,
+                "username": r.to_user.username,
+            },
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in pending
+    ]
+
+    return request_success(data=data)
+
+
 # 发送好友请求
+@csrf_exempt
 @CheckRequire
 @jwt_required
 def send_friend_request(req: HttpRequest):
@@ -87,13 +117,14 @@ def send_friend_request(req: HttpRequest):
 
     try:
         FriendService.send_request(req.user, to_user)
-        return request_success(info="Friend request sent", status_code=202)
+        return JsonResponse({"code": 0, "info": "Friend request sent", "data": {}})
 
     except ValueError as e:
         return request_failed(400, str(e))
 
 
 # 获取收到的请求
+@csrf_exempt
 @CheckRequire
 @jwt_required
 def get_received_requests(req: HttpRequest):
@@ -119,6 +150,7 @@ def get_received_requests(req: HttpRequest):
 
 
 # 接受好友请求
+@csrf_exempt
 @CheckRequire
 @jwt_required
 def accept_friend_request(req: HttpRequest, request_id: int):
@@ -128,13 +160,14 @@ def accept_friend_request(req: HttpRequest, request_id: int):
 
     try:
         FriendService.accept_request(request_id, req.user)
-        return request_success(info="Friend accepted")
+        return JsonResponse({"code": 0, "info": "Friend accepted", "data": {}})
 
     except Exception as e:
         return request_failed(400, str(e))
 
 
 # 拒绝好友请求
+@csrf_exempt
 @CheckRequire
 @jwt_required
 def reject_friend_request(req: HttpRequest, request_id: int):
@@ -144,13 +177,14 @@ def reject_friend_request(req: HttpRequest, request_id: int):
 
     try:
         FriendService.reject_request(request_id, req.user)
-        return request_success(info="Friend request rejected")
+        return JsonResponse({"code": 0, "info": "Friend request rejected", "data": {}})
 
     except Exception as e:
         return request_failed(400, str(e))
 
 
 # 删除好友
+@csrf_exempt
 @CheckRequire
 @jwt_required
 def delete_friend(req: HttpRequest, user_id: int):
@@ -165,7 +199,7 @@ def delete_friend(req: HttpRequest, user_id: int):
 
     try:
         FriendService.delete_friend(req.user, other_user)
-        return request_success(info="Friend deleted")
+        return JsonResponse({"code": 0, "info": "Friend deleted", "data": {}})
 
     except ValueError as e:
         return request_failed(400, str(e))

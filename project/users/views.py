@@ -137,21 +137,49 @@ def user_profile(req: HttpRequest):
 @csrf_exempt
 @CheckRequire
 def search_users(req: HttpRequest):
-    """搜索用户"""
+    """搜索用户：支持 q（用户名模糊）或 email（邮箱精确，忽略大小写）；排除自己与已是好友的用户。"""
     if req.method != "GET":
         return BAD_METHOD
-        
+
     auth_header = req.headers.get('Authorization')
-    if not auth_header or check_jwt_token(auth_header) is None:
+    payload = check_jwt_token(auth_header) if auth_header else None
+    if payload is None:
         return request_failed(2, "Invalid or expired JWT", status_code=401)
-        
-    keyword = req.GET.get('q', '')
-    users = User.objects.filter(username__icontains=keyword) if keyword else []
-    
+
+    user_id = payload.get('user_id')
+    if not user_id:
+        return request_failed(2, "Invalid or expired JWT", status_code=401)
+
+    try:
+        current_user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return request_failed(2, "Invalid or expired JWT", status_code=401)
+
+    from friends.services.friend_service import FriendService
+
+    email = (req.GET.get('email') or '').strip()
+    keyword = (req.GET.get('q') or '').strip()
+
+    if email:
+        base = User.objects.filter(email__iexact=email)
+    elif keyword:
+        base = User.objects.filter(username__icontains=keyword)
+    else:
+        return request_success(data=[])
+
+    friend_ids = [u.id for u in FriendService.get_friends(current_user)]
+    users = list(
+        base.exclude(id=current_user.id)
+        .exclude(id__in=friend_ids)
+        .order_by('username')[:50]
+    )
+
     data = [
         {
             "user_id": u.id,
-            "username": u.username
+            "username": u.username,
+            "email": u.email,
+            "avatar": u.avatar or "",
         }
         for u in users
     ]

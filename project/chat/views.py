@@ -102,6 +102,8 @@ def send_message(request):
 
     return request_success(data={
         "id": message.id,
+        "room_id": room.id,
+        "sender_id": user.id,
         "sender": user.username,
         "content": message.content,
         "created_at": message.created_at.isoformat(),
@@ -151,6 +153,7 @@ def get_messages(request, room_id):
     data = [
         {
             "id": m.id,
+            "room_id": room.id,
             "sender_id": m.sender_id,
             "content": m.content,
             "created_at": m.created_at.isoformat(),

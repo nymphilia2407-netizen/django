@@ -5,6 +5,7 @@ urlpatterns = [
 
     path('', views.get_friend_list),
 
+    path('requests/sent', views.get_sent_requests),
     path('requests', views.get_received_requests),        # GET
     path('requests/send', views.send_friend_request),     # POST
 
