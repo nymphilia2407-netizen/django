@@ -155,7 +155,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
     # 数据库操作
     @database_sync_to_async
     def get_user_rooms(self):
-        return list(self.user.chatrooms.values_list("id", flat=True))
+        return list(
+            ConversationParticipant.objects.filter(user=self.user)
+            .values_list("conversation_id", flat=True)
+        )
 
     @database_sync_to_async
     @transaction.atomic
