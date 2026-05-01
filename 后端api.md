@@ -134,7 +134,10 @@
             "user_id": 1,
             "username": "newuser",
             "email": "user@example.com",
-            "avatar": "https://example.com/avatar.jpg"
+            "avatar": "https://example.com/avatar.jpg",
+            "birthday": "2000-01-01",
+            "address": "Some city, Some street",
+            "signature": "Hello world!"
         }
     }
 ```
@@ -152,7 +155,10 @@
         "username": "new_username",
         "avatar": "https://example.com/new_avatar.jpg",
         "password": "new_strong_password",
-        "old_password": "a_strong_password"
+        "old_password": "a_strong_password",
+        "birthday": "2000-01-02",
+        "address": "Another city",
+        "signature": "A new signature"
     }
 ```
 
@@ -194,7 +200,8 @@
             {
                 "user_id": 2,
                 "username": "target_user",
-                "avatar": "..."
+                "avatar": "...",
+                "signature": "..."
             }
         ]
     }
