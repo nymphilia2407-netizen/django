@@ -71,10 +71,10 @@
 4.  **运行开发服务器**
 
     ```bash
-    python3 manage.py runserver
+    python3 manage.py runserver 0.0.0.0:80
     ```
 
-    服务将默认运行在 `http://127.0.0.1:8000/`。
+    服务将监听在 `http://127.0.0.1:80/`。
 
 ## 运行测试
 
@@ -83,4 +83,14 @@
 ```bash
 python3 manage.py test users
 ```
+
+## Docker 启动
+
+如果你想用容器运行后端，可以在 `django/` 目录下执行：
+
+```bash
+docker compose up --build
+```
+
+容器会先执行数据库迁移，然后通过 Daphne 启动 ASGI 服务，默认监听 `http://127.0.0.1:80/`。
 

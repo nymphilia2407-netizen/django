@@ -5,6 +5,7 @@ class Conversation(models.Model):
     """会话模型 (私聊或群聊)"""
     is_group = models.BooleanField(default=False)
     name = models.CharField(max_length=128, blank=True, null=True) # 群聊名称
+    avatar = models.TextField(blank=True, default="")              # 会话头像（群聊可自定义）
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

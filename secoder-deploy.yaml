@@ -1,0 +1,4 @@
+app:
+  name: django
+  image: registry.spring26b.secoder.net/spqr/django:container-settings
+  port: 80

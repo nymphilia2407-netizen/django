@@ -1,0 +1,25 @@
+# VCS and editor artifacts
+.git
+.gitignore
+.DS_Store
+.vscode
+
+# Python cache
+**/__pycache__
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+
+# Local runtime data and reports
+project/db.sqlite3
+project/coverage.xml
+coverage.xml
+.scannerwork
+
+# Local docs and CI metadata not required for build
+.gitlab-ci.yml
+README.md
+后端api.md
+后端需求文档.md

@@ -1,5 +1,7 @@
 需求文档.md
 
+.DS_Store
+
 .coverage
 coverage-reports/
 xunit-reports/

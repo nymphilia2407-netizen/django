@@ -65,7 +65,7 @@ def conversation_list(req: HttpRequest):
 
         if conv.is_group:
             conv_data["name"] = conv.name
-            conv_data["avatar"] = "" # 可补充群头像逻辑
+            conv_data["avatar"] = conv.avatar if hasattr(conv, 'avatar') else ""
         else:
             # 私聊，获取对方信息
             other_user = conv.participants.exclude(user=req.user).first().user
@@ -177,29 +177,6 @@ def conversation_messages(req: HttpRequest, conv_id: int):
             "messages": messages_data,
             "total_pages": total_pages,
             "current_page": current_page
-        })
-
-        # ---------- 序列化消息 ----------
-        data = [
-            {
-                "message_id": msg.id,
-                "sender": {"user_id": msg.sender.id, "username": msg.sender.username} if msg.sender else None,
-                "content": msg.content,
-                "timestamp": msg.timestamp.isoformat(),
-                "reply_to": {
-                    "message_id": msg.reply_to.id,
-                    "sender_username": msg.reply_to.sender.username if msg.reply_to.sender else "Unknown",
-                    "content": msg.reply_to.content
-                } if msg.reply_to else None,
-                "reply_count": msg.reply_count
-            }
-            for msg in page_obj
-        ]
-
-        return request_success(data={
-            "messages": data,
-            "total_pages": paginator.num_pages,
-            "current_page": page_obj.number
         })
     
     elif req.method == "DELETE":

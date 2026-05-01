@@ -65,11 +65,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
         except Exception as e:
             await self.send_error(str(e))
 
-    # 发送消息 (⭐ 修正了这里的缩进，现在前面是 4 个空格)
+    # 发送消息
     async def handle_send_message(self, data):
         conv_id = data.get("conversation_id")
         content = data.get("content")
-        reply_to_id = data.get("reply_to_id")
+
+        reply_to_id = data.get("reply_to_id")          # 保留 API 文档必需参数
+        client_id = data.get("client_id")              # 可选前端乐观更新 ID
 
         if not all([conv_id, content]):
             await self.send_error("Missing conversation_id or content")
@@ -116,11 +118,31 @@ class ChatConsumer(AsyncWebsocketConsumer):
         
         await self.mark_as_read(conv_id, last_read_id)
 
+        # await self.mark_as_read(room_id, last_message_id)
+        # # 广播已读回执给房间内其他成员 这个API里没有说要做
+        # await self.channel_layer.group_send(
+        #     f"room_{room_id}",
+        #     {
+        #         "type": "message_read",
+        #         "data": {
+        #             "conversation_id": room_id,
+        #             "reader_id": self.user.id,
+        #             "last_message_id": last_message_id,
+        #         }
+        #     }
+        # )
+
     # 推送到客户端
     async def chat_message(self, event):
         await self.send(text_data=json.dumps({
             "type": "new_message",
             "data": event["message"]
+        }))
+
+    async def message_read(self, event):
+        await self.send(text_data=json.dumps({
+            "type": "read_receipt",
+            "data": event.get("data", {})
         }))
 
     # 错误返回

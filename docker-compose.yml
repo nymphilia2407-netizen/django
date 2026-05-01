@@ -1,0 +1,11 @@
+services:
+  backend:
+    build:
+      context: .
+    ports:
+      - "80:80"
+    volumes:
+      - sqlite-data:/app/project/data
+
+volumes:
+  sqlite-data:
