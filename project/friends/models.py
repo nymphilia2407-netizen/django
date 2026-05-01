@@ -32,7 +32,7 @@ class Friendship(models.Model):
         constraints=[
             # 禁止自己加自己
             models.CheckConstraint(
-                condition=~Q(from_user=F('to_user')),
+                check=~Q(from_user=F('to_user')),
                 name='prevent_self_friendship'
             ),
             # 防止 A→B 和 B→A 同时存在
