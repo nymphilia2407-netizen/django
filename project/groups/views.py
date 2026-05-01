@@ -14,6 +14,9 @@ from utils.utils_request import BAD_METHOD, request_failed, request_success
 
 User = get_user_model()
 
+# 与 users 头像一致：data URL 长度上限（约对应 4MB 原图 Base64）
+MAX_GROUP_AVATAR_LEN = 6 * 1024 * 1024
+
 
 def jwt_required(view_func):
     @wraps(view_func)
@@ -127,11 +130,21 @@ def groups_view(request: HttpRequest):
     if not is_valid:
         return request_failed(-2, message, 400)
 
+    avatar_raw = payload.get('avatar')
+    if avatar_raw is not None:
+        if not isinstance(avatar_raw, str):
+            return request_failed(-2, 'avatar 须为字符串', 400)
+        if len(avatar_raw) > MAX_GROUP_AVATAR_LEN:
+            return request_failed(-2, 'Avatar data too large', 400)
+        group_avatar = avatar_raw
+    else:
+        group_avatar = ''
+
     with transaction.atomic():
         room = ChatRoom.objects.create(
             is_group=True,
             name=group_name,
-            avatar='',
+            avatar=group_avatar,
             owner=request.user,
         )
         room.users.add(request.user, *members)

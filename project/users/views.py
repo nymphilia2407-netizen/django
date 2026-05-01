@@ -10,6 +10,9 @@ from utils.utils_jwt import generate_jwt_token, check_jwt_token
 from utils.utils_require import CheckRequire, require
 from .models import User
 
+# 前端限制原图约 4MB；Base64 data URL 更长，这里限制整段字符串长度
+MAX_AVATAR_DATA_URL_LEN = 6 * 1024 * 1024
+
 @csrf_exempt
 @CheckRequire
 def register(req: HttpRequest):
@@ -26,11 +29,21 @@ def register(req: HttpRequest):
     if User.objects.filter(email=email).exists():
         return request_failed(1002, "Email has been registered", status_code=400)
 
+    avatar = body.get("avatar")
+    if avatar is not None:
+        if not isinstance(avatar, str):
+            return request_failed(-2, "Invalid avatar", status_code=400)
+        if len(avatar) > MAX_AVATAR_DATA_URL_LEN:
+            return request_failed(-2, "Avatar data too large", status_code=400)
+    else:
+        avatar = ""
+
     # 创建用户，密码必须哈希后存储
     user = User.objects.create(
         username=username,
         password=make_password(password),
-        email=email
+        email=email,
+        avatar=avatar,
     )
     
     return JsonResponse({"code": 0, "info": "User created successfully"}, status=201)
@@ -57,7 +70,8 @@ def login(req: HttpRequest):
     return request_success(data={
         "token": token,
         "user_id": user.id,
-        "username": user.username
+        "username": user.username,
+        "avatar": user.avatar or "",
     })
 
 @csrf_exempt
@@ -98,7 +112,7 @@ def user_profile(req: HttpRequest):
             "user_id": user.id,
             "username": user.username,
             "email": user.email,
-            "avatar": user.avatar
+            "avatar": user.avatar or "",
         })
     
     if req.method == "PUT":
@@ -123,8 +137,12 @@ def user_profile(req: HttpRequest):
 
         new_avatar = body.get("avatar")
         if new_avatar is not None:
+            if not isinstance(new_avatar, str):
+                return request_failed(-2, "Invalid avatar", status_code=400)
+            if len(new_avatar) > MAX_AVATAR_DATA_URL_LEN:
+                return request_failed(-2, "Avatar data too large", status_code=400)
             user.avatar = new_avatar
-            
+
         user.save()
         return JsonResponse({"code": 0, "info": "Profile updated"})
 

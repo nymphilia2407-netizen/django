@@ -147,20 +147,23 @@ def get_messages(request, room_id):
 
     # 查询消息（最新在前）
     messages = Message.objects.filter(room=room)\
+        .select_related("sender")\
         .order_by('-created_at')[offset:offset + limit]
 
     # 格式化数据
-    data = [
-        {
+    data = []
+    for m in messages:
+        sender = m.sender
+        data.append({
             "id": m.id,
             "room_id": room.id,
             "sender_id": m.sender_id,
+            "sender_username": sender.username if sender else "",
+            "sender_avatar": (sender.avatar or "") if sender else "",
             "content": m.content,
             "created_at": m.created_at.isoformat(),
             "is_read": m.is_read,
-        }
-        for m in messages
-    ]
+        })
 
     return request_success(data={
         "room_id": room.id,

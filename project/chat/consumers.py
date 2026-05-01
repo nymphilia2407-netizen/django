@@ -83,6 +83,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "id": message.id,
             "conversation_id": room_id,
             "sender_id": self.user.id,
+            "sender_username": self.user.username,
+            "sender_avatar": getattr(self.user, "avatar", "") or "",
             "content": message.content,
             "created_at": message.created_at.isoformat(),
         }
