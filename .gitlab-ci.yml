@@ -24,6 +24,7 @@ build:
     - deployer build
   only:
     - container-settings
+    - master
 
 unit-test:
   stage: test
@@ -93,4 +94,5 @@ deploy:
     - deployer dyno replace $CI_PROJECT_NAME "$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG" "$DEPLOY_TOKEN" "$REGISTRY_PWD"
   only:
     - container-settings
+    - master
   when: manual
