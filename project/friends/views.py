@@ -189,6 +189,29 @@ def delete_friend(req: HttpRequest, friend_id: int):
         return request_failed(-2, str(e), 400)
 
 
+# 获取好友信息
+@csrf_exempt
+@jwt_required
+def info_friend(req: HttpRequest, friend_id: int):
+    if req.method != "GET":
+        return BAD_METHOD
+
+    try:
+        user = User.objects.get(id=friend_id)
+    except User.DoesNotExist:
+        return request_failed(-2, "User not found", 400)
+
+    return request_success(data={
+        "user_id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "avatar": user.avatar or "",
+        "birthday": user.birthday,
+        "address": user.address,
+        "signature": user.signature
+    })
+
+
 @csrf_exempt
 @jwt_required
 def friend_requests_dispatch(req: HttpRequest):

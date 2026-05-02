@@ -9,4 +9,5 @@ urlpatterns = [
     path('requests/<int:request_id>/reject/', views.reject_friend_request, name='reject-friend-request'), # POST /api/friends/requests/<request_id>/reject/
     path('<int:friend_id>/group/', views.change_friend_group, name='change-friend-group'),                # PUT /api/friends/<friend_id>/group/
     path('<int:friend_id>/', views.delete_friend, name='delete-friend'),                                 # DELETE /api/friends/<friend_id>/
+    path('<int:friend_id>/info/', views.info_friend, name='info-friend'),                                 # DELETE /api/friends/<friend_id>/
 ]

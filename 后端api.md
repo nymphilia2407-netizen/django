@@ -328,6 +328,32 @@
 === "成功响应 (204 No Content)"
     无返回体。
 
+
+### 4.7 获取好友信息
+
+-   **URL**: `/api/friends/<friend_id>/info`
+-   **Method**: `GET`
+-   **鉴权**: `Authorization: Bearer <token>`
+-   **描述**: 获取指定好友的相关个人信息。
+
+=== "成功响应 (200 OK)"
+```json
+    {
+        "code": 0,
+        "info": "Succeed",
+        "data": {
+            "user_id": 1,
+            "username": "newuser",
+            "email": "user@example.com",
+            "avatar": "https://example.com/avatar.jpg",
+            "birthday": "2000-01-01",
+            "address": "Some city, Some street",
+            "signature": "Hello world!"
+        }
+    }
+```
+
+
 ---
 
 ## 5. 会话与历史消息模块 (`/api/conversations/`)
