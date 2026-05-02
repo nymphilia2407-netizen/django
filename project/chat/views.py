@@ -433,11 +433,33 @@ def group_members(req: HttpRequest,group_id: int):
     if req.method=="POST": # 邀请
         body=json.loads(req.body.decode("utf-8"))
         user_ids=require(body,"user_ids","list")
-        invitations=[]
-        for uid in user_ids:
-            try:
-                invitee=User.objects.get(id=uid)
-                # 检查是否已是成员
+        if user_part.role in ['owner','admin']:                     # 群主/管理员直邀入群
+            joined=[]
+            for uid in user_ids:
+                try:
+                    invitee=User.objects.get(id=uid)
+                except User.DoesNotExist:
+                    continue
+                # 已为成员则跳过
+                if ConversationParticipant.objects.filter(conversation_id=group_id,user=invitee).exists():
+                    continue
+                # 若存在待处理邀请，将其标记为 accepted 并移除邀请记录（也可直接删除，此处直接接受）
+                GroupInvitation.objects.filter(group_id=group_id,invitee=invitee,status='pending').update(status='accepted')
+                # 直接创建参与者
+                ConversationParticipant.objects.get_or_create(conversation_id=group_id,user=invitee,defaults={'role':'member'})
+                joined.append(invitee.username)
+            if joined:
+                return request_success(info=f"Users joined: {','.join(joined)}")
+            else:
+                return request_success(info="No new users to add")
+        else:                                                       # 普通成员发起待审核邀请
+            invitation_ids=[]
+            for uid in user_ids:
+                try:
+                    invitee=User.objects.get(id=uid)
+                except User.DoesNotExist:
+                    continue
+                # 已是成员则跳过
                 if ConversationParticipant.objects.filter(conversation_id=group_id,user=invitee).exists():
                     continue
                 # 检查是否已有待处理邀请
@@ -447,10 +469,13 @@ def group_members(req: HttpRequest,group_id: int):
                     defaults={'inviter': req.user,'status': 'pending'}
                 )
                 if created:
-                    invitations.append(invitee.username)
-            except User.DoesNotExist:
-                continue
-        return request_success(info=f"Invitation sent to: {','.join(invitations)}")
+                    invitation_ids.append(inv.id)
+            if invitation_ids:
+                return JsonResponse(
+                    {"code":0,"info":"Invitations pending review","data":{"invitation_ids":invitation_ids}}
+                )
+            else:
+                return request_success(info="No new invitations to create")
 
     if user_part.role not in ['owner','admin']:
         return request_failed(3,"Permission denied",status_code=403)  
