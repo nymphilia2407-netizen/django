@@ -601,6 +601,49 @@ def process_invitation(req: HttpRequest,group_id: int,invitation_id: int):
     else:
         return request_failed(-2,"Invalid action,must be 'accept' or 'reject'.",status_code=400)
 
+# 查看群邀请列表（管理员用）
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def group_invitations(req: HttpRequest, group_id: int):
+    if req.method != "GET":
+        return BAD_METHOD
+
+    # 权限：成员且为 owner 或 admin
+    try:
+        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403, "You are not in this group.", status_code=403)
+
+    if user_part.role not in ('owner', 'admin'):
+        return request_failed(3, "Permission denied", status_code=403)
+
+    # 支持 ?status=pending (默认) / accepted / rejected
+    status_filter = req.GET.get('status', 'pending')
+    invitations = GroupInvitation.objects.filter(
+        group_id=group_id,
+        status=status_filter
+    ).select_related('inviter', 'invitee').order_by('-created_at')
+
+    data = [
+        {
+            "invitation_id": inv.id,
+            "inviter": {
+                "user_id": inv.inviter.id,
+                "username": inv.inviter.username,
+                "avatar": getattr(inv.inviter, "avatar", "") or "",
+            },
+            "invitee": {
+                "user_id": inv.invitee.id,
+                "username": inv.invitee.username,
+                "avatar": getattr(inv.invitee, "avatar", "") or "",
+            },
+            "status": inv.status,
+            "created_at": inv.created_at.isoformat(),
+        }
+        for inv in invitations
+    ]
+    return request_success(data=data)
 
 # 成员禁言与解禁
 @csrf_exempt
