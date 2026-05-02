@@ -18,12 +18,14 @@ class ChatAPITestCase(TestCase):
     - 历史消息（分页、筛选、reply_to 对象结构）
     - 删除聊天记录
     - 群聊创建（好友校验、非好友拒绝）
-    - 群详情（成员、公告作者）
-    - 邀请成员（审核流程：创建邀请、接受/拒绝）
-    - 成员管理（移除、权限变更）
+    - 群详情（成员、公告作者、禁言状态）
+    - 邀请成员（群主/管理员直邀、普通成员待审核、审核流程）
+    - 成员管理（移除、权限变更、转让后角色降级）
     - 退出群聊（普通成员、群主限制）
     - 群公告（发布权限）
     - 成员禁言（设置/解除、权限校验、时间校验、群详情中的禁言状态）
+    - 解散群聊（群主解散、权限控制、级联删除）
+    - 待审邀请列表（管理员查看）
     - 权限与认证（未登录、非成员）
     """
 
@@ -298,76 +300,108 @@ class ChatAPITestCase(TestCase):
         self.assertEqual(ann['content'], 'Welcome')
         print(f"    -> 公告作者验证通过：{ann['author_username']}")
 
-    # ======================= 邀请成员（审核流程） =======================
-    def test_invite_creates_invitation_and_accept(self):
-        """邀请生成审核邀请，群主接受后加入"""
-        group = Conversation.objects.create(is_group=True, name='InvTest')
+    # ======================= 邀请成员（直邀与待审核） =======================
+    def test_owner_direct_invite(self):
+        """群主直邀：被邀请人直接成为群成员，不生成 pending 邀请"""
+        group = Conversation.objects.create(is_group=True, name='DirectAdd')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
 
-        # 邀请
-        response = self.client.post(f'/api/groups/{group.id}/members/',
-                                    data=json.dumps({'user_ids': [self.user2.id]}),
-                                    content_type='application/json',
-                                    **self._auth_header(self.token1))
-        print(f"INVITE MEMBER: {response.status_code} {response.content}")
-        self.assertEqual(response.status_code, 200)
-        inv = GroupInvitation.objects.get(group=group, invitee=self.user2, status='pending')
-        self.assertEqual(inv.inviter, self.user1)
-        print(f"    -> 邀请已生成，invitation_id={inv.id}")
+        # 群主邀请 user2
+        resp = self.client.post(f'/api/groups/{group.id}/members/',
+                                data=json.dumps({'user_ids': [self.user2.id]}),
+                                content_type='application/json',
+                                **self._auth_header(self.token1))
+        print(f"OWNER DIRECT INVITE: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        # 用户直接入群
+        self.assertTrue(ConversationParticipant.objects.filter(conversation=group, user=self.user2).exists())
+        # 不应产生 pending 邀请记录
+        self.assertFalse(GroupInvitation.objects.filter(group=group, invitee=self.user2, status='pending').exists())
+        print("    -> 直邀成功，无待审核邀请")
 
-        # 接受邀请
-        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
-                                   data=json.dumps({'action': 'accept'}),
-                                   content_type='application/json',
-                                   **self._auth_header(self.token1))
-        print(f"ACCEPT INVITATION: {response.status_code} {response.content}")
-        self.assertEqual(response.status_code, 200)
+    def test_admin_direct_invite(self):
+        """管理员直邀：直接添加成员，不生成邀请"""
+        group = Conversation.objects.create(is_group=True, name='AdminAdd')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        # 提升 user2 为管理员
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='admin')
+
+        resp = self.client.post(f'/api/groups/{group.id}/members/',
+                                data=json.dumps({'user_ids': [self.user3.id]}),
+                                content_type='application/json',
+                                **self._auth_header(self.token2))
+        print(f"ADMIN DIRECT INVITE: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(ConversationParticipant.objects.filter(conversation=group, user=self.user3).exists())
+        self.assertFalse(GroupInvitation.objects.filter(group=group, invitee=self.user3).exists())
+        print("    -> 管理员直邀成功")
+
+    def test_member_invite_creates_pending(self):
+        """普通成员邀请：生成 pending 邀请供管理员审核"""
+        group = Conversation.objects.create(is_group=True, name='MemberInv')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        # user2 作为普通成员邀请 user3
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
+
+        resp = self.client.post(f'/api/groups/{group.id}/members/',
+                                data=json.dumps({'user_ids': [self.user3.id]}),
+                                content_type='application/json',
+                                **self._auth_header(self.token2))
+        print(f"MEMBER INVITE (pending): {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data['code'], 0)
+        # 应返回邀请 id 列表
+        self.assertIn('invitation_ids', data['data'])
+        inv_id = data['data']['invitation_ids'][0]
+        inv = GroupInvitation.objects.get(id=inv_id)
+        self.assertEqual(inv.status, 'pending')
+        self.assertEqual(inv.inviter, self.user2)
+        # 被邀请人尚未加入群
+        self.assertFalse(ConversationParticipant.objects.filter(conversation=group, user=self.user3).exists())
+        print(f"    -> 生成待审核邀请，invitation_id={inv_id}")
+
+        # 群主审核接受
+        resp2 = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
+                                data=json.dumps({'action': 'accept'}),
+                                content_type='application/json',
+                                **self._auth_header(self.token1))
+        print(f"ACCEPT PENDING INVITATION: {resp2.status_code} {resp2.content}")
+        self.assertEqual(resp2.status_code, 200)
+        self.assertTrue(ConversationParticipant.objects.filter(conversation=group, user=self.user3).exists())
         inv.refresh_from_db()
         self.assertEqual(inv.status, 'accepted')
-        self.assertTrue(ConversationParticipant.objects.filter(conversation=group, user=self.user2).exists())
-        print("    -> 成员已加入群聊")
+        print("    -> 审核完成，成员入群")
 
-    def test_reject_invitation(self):
-        """群主拒绝邀请"""
-        group = Conversation.objects.create(is_group=True, name='Rej')
+    def test_get_invitations_list(self):
+        """获取待审核邀请列表（仅管理员可看）"""
+        group = Conversation.objects.create(is_group=True, name='InvList')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
-        self.client.post(f'/api/groups/{group.id}/members/',
-                         data=json.dumps({'user_ids': [self.user2.id]}),
-                         content_type='application/json',
-                         **self._auth_header(self.token1))
-        inv = GroupInvitation.objects.get(group=group, invitee=self.user2)
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
 
-        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
-                                   data=json.dumps({'action': 'reject'}),
-                                   content_type='application/json',
-                                   **self._auth_header(self.token1))
-        print(f"REJECT INVITATION: {response.status_code} {response.content}")
-        self.assertEqual(response.status_code, 200)
-        inv.refresh_from_db()
-        self.assertEqual(inv.status, 'rejected')
-        self.assertFalse(ConversationParticipant.objects.filter(conversation=group, user=self.user2).exists())
-        print("    -> 邀请已拒绝")
-
-    def test_non_admin_cannot_process_invitation(self):
-        """普通成员不能审核邀请"""
-        group = Conversation.objects.create(is_group=True, name='Perm')
-        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='member')
-        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='owner')
+        # 普通成员提交两个邀请
         self.client.post(f'/api/groups/{group.id}/members/',
                          data=json.dumps({'user_ids': [self.user3.id]}),
                          content_type='application/json',
                          **self._auth_header(self.token2))
-        inv = GroupInvitation.objects.get(group=group, invitee=self.user3)
+        # 管理员查看列表
+        resp = self.client.get(f'/api/groups/{group.id}/invitations/',
+                               **self._auth_header(self.token1))
+        print(f"GET INVITATIONS LIST: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(len(data['data']), 1)
+        inv = data['data'][0]
+        self.assertEqual(inv['inviter']['username'], 'bob')
+        self.assertEqual(inv['invitee']['username'], 'carol')
+        self.assertEqual(inv['status'], 'pending')
+        # 普通成员无权查看
+        resp2 = self.client.get(f'/api/groups/{group.id}/invitations/',
+                                **self._auth_header(self.token2))
+        print(f"MEMBER ACCESS INVITATIONS: {resp2.status_code}")
+        self.assertEqual(resp2.status_code, 403)
 
-        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
-                                   data=json.dumps({'action': 'accept'}),
-                                   content_type='application/json',
-                                   **self._auth_header(self.token1))  # user1 是普通成员
-        print(f"MEMBER PROCESS INVITATION: {response.status_code} {response.content}")
-        self.assertEqual(response.status_code, 403)
-        print("    -> 权限不足，返回 403")
-
-    # ======================= 成员管理 =======================
+    # ======================= 成员管理（含转让降级） =======================
     def test_remove_member(self):
         """群主移除成员"""
         group = Conversation.objects.create(is_group=True, name='Rem')
@@ -384,7 +418,7 @@ class ChatAPITestCase(TestCase):
         print("    -> 成员已移除")
 
     def test_change_role(self):
-        """权限变更：提升管理员、转让群主"""
+        """权限变更：提升管理员、转让群主（原群主降为 admin）"""
         group = Conversation.objects.create(is_group=True, name='Role')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
         mem = ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
@@ -410,8 +444,8 @@ class ChatAPITestCase(TestCase):
         mem.refresh_from_db()
         self.assertEqual(mem.role, 'owner')
         old_owner = ConversationParticipant.objects.get(conversation=group, user=self.user1)
-        self.assertEqual(old_owner.role, 'member')
-        print(f"    -> 群主已变更为 {mem.user.username}")
+        self.assertEqual(old_owner.role, 'admin')  # 降为管理员，而非 member
+        print(f"    -> 群主已变更为 {mem.user.username}，原群主降为 admin")
 
     # ======================= 退出群聊 =======================
     def test_quit_group(self):
@@ -438,6 +472,42 @@ class ChatAPITestCase(TestCase):
         print(f"OWNER QUIT (restricted): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 400)
         print("    -> 群主退出被阻止")
+
+    # ======================= 解散群聊 =======================
+    def test_dissolve_group_success(self):
+        """群主成功解散群聊，所有成员、消息等被清除"""
+        group = Conversation.objects.create(is_group=True, name='ToDelete')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
+        Message.objects.create(conversation=group, sender=self.user1, content='hello')
+        GroupAnnouncement.objects.create(conversation=group, author=self.user1, content='hi')
+        resp = self.client.delete(f'/api/groups/{group.id}/',
+                                  **self._auth_header(self.token1))
+        print(f"DISSOLVE GROUP: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(Conversation.objects.filter(id=group.id).exists())
+        self.assertFalse(ConversationParticipant.objects.filter(conversation_id=group.id).exists())
+        self.assertFalse(Message.objects.filter(conversation_id=group.id).exists())
+        print("    -> 群及关联数据均已删除")
+
+    def test_dissolve_group_forbidden(self):
+        """非群主不能解散群"""
+        group = Conversation.objects.create(is_group=True, name='NoDel')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='member')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='owner')
+        # 普通成员尝试解散
+        resp = self.client.delete(f'/api/groups/{group.id}/',
+                                  **self._auth_header(self.token1))
+        print(f"MEMBER DISSOLVE: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 403)
+        # 管理员尝试解散
+        ConversationParticipant.objects.filter(conversation=group, user=self.user1).update(role='admin')
+        resp2 = self.client.delete(f'/api/groups/{group.id}/',
+                                   **self._auth_header(self.token1))
+        self.assertEqual(resp2.status_code, 403)
+        # 群仍存在
+        self.assertTrue(Conversation.objects.filter(id=group.id).exists())
+        print("    -> 非群主解散被正确拒绝")
 
     # ======================= 群公告 =======================
     def test_post_announcement_owner(self):
@@ -658,7 +728,8 @@ class ChatAPITestCase(TestCase):
             '/api/groups/1/members/',
             '/api/groups/1/members/me/',
             '/api/groups/1/announcements/',
-            '/api/groups/1/members/1/mute/',  # 禁言端点
+            '/api/groups/1/members/1/mute/',      # 禁言端点
+            '/api/groups/1/invitations/',          # 邀请列表
         ]
         for url in urls:
             response = self.client.get(url)

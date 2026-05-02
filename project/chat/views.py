@@ -382,19 +382,53 @@ def group_avatar(req: HttpRequest,group_id: int):
 @CheckRequire
 @jwt_required
 def group_detail(req: HttpRequest,group_id: int):
+    # ---------- 解散群聊 ----------
+    if req.method=="DELETE":
+        try:
+            conv=Conversation.objects.get(id=group_id,is_group=True)
+        except Conversation.DoesNotExist:
+            return request_failed(404,"Group not found",status_code=404)
+
+        try:
+            user_part=ConversationParticipant.objects.get(conversation=conv,user=req.user)
+        except ConversationParticipant.DoesNotExist:
+            return request_failed(403,"You are not in this group.",status_code=403)
+
+        if user_part.role !="owner":
+            return request_failed(3,"Only owner can dissolve the group.",status_code=403)
+
+        # 在删除前取出所有成员 ID，用于广播通知
+        member_ids=list(
+            ConversationParticipant.objects.filter(conversation=conv)
+            .values_list("user_id",flat=True)
+        )
+
+        with transaction.atomic():
+            conv.delete()  # CASCADE 会自动删除参与者、公告、邀请、消息等
+
+        broadcast_group_sync(
+            member_ids,
+            {
+                "action":"group_dissolved",
+                "conversation_id":group_id,
+            },
+        )
+        return JsonResponse({"code":0,"info":"Group dissolved"},status=200)
+
+    # ---------- 群详情 ----------
     if req.method !="GET":
         return BAD_METHOD
 
     try:
         conv=Conversation.objects.get(id=group_id,is_group=True)
-        # 验证用户是否是成员
         ConversationParticipant.objects.get(conversation=conv,user=req.user)
     except (Conversation.DoesNotExist,ConversationParticipant.DoesNotExist):
-        return request_failed(404,"Group not found or permission denied",status_code=404)  
+        return request_failed(404,"Group not found or permission denied",status_code=404)
 
     members=ConversationParticipant.objects.filter(conversation=conv).select_related('user')
     announcements=GroupAnnouncement.objects.filter(conversation=conv).order_by('-created_at')
 
+    from django.utils import timezone
     data={
         "group_name": conv.name,
         "avatar": getattr(conv,"avatar","") or "",
@@ -504,7 +538,7 @@ def group_members(req: HttpRequest,group_id: int):
         try:
             part_to_update=ConversationParticipant.objects.get(conversation_id=group_id,user_id=target_user_id)
             if new_role=='owner':
-                user_part.role='member'
+                user_part.role='admin'
                 user_part.save()
             part_to_update.role=new_role
             part_to_update.save()
