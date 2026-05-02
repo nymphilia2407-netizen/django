@@ -58,6 +58,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.handle_send_message(data.get("data"))
             elif message_type == "read_message":
                 await self.handle_read_message(data.get("data"))
+            elif message_type == "subscribe_room":
+                await self.handle_subscribe_room(data.get("data"))
             else:
                 await self.send_error("Unknown message type")
         except json.JSONDecodeError:
@@ -109,6 +111,33 @@ class ChatConsumer(AsyncWebsocketConsumer):
             }
         )
 
+    async def handle_subscribe_room(self, data):
+        """加入 room_<id>，用于建群/入群后无需重连即可收到 new_message 广播。"""
+        if not data:
+            await self.send_error("Missing data")
+            return
+
+        try:
+            conv_id = int(data.get("conversation_id"))
+        except (TypeError, ValueError):
+            await self.send_error("Invalid conversation_id")
+            return
+
+        allowed = await self.user_is_participant(conv_id)
+        if not allowed:
+            await self.send_error("Permission denied for this conversation")
+            return
+
+        group_name = f"room_{conv_id}"
+        if group_name not in self.room_groups:
+            await self.channel_layer.group_add(group_name, self.channel_name)
+            self.room_groups.append(group_name)
+
+        await self.send(text_data=json.dumps({
+            "type": "room_subscribed",
+            "data": {"conversation_id": conv_id},
+        }))
+
     # 已读回执
     async def handle_read_message(self, data):
         conv_id = data.get("conversation_id")
@@ -147,6 +176,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "data": event.get("data", {})
         }))
 
+    async def group_sync(self, event):
+        await self.send(text_data=json.dumps({
+            "type": "group_sync",
+            "data": event.get("payload", {}),
+        }))
+
     # 错误返回
     async def send_error(self, message):
         await self.send(text_data=json.dumps({
@@ -161,6 +196,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
             ConversationParticipant.objects.filter(user=self.user)
             .values_list("conversation_id", flat=True)
         )
+
+    @database_sync_to_async
+    def user_is_participant(self, conv_id: int) -> bool:
+        return ConversationParticipant.objects.filter(
+            conversation_id=conv_id,
+            user=self.user,
+        ).exists()
 
     @database_sync_to_async
     @transaction.atomic

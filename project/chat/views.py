@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.db import transaction
@@ -11,9 +12,25 @@ from utils.utils_require import CheckRequire, require
 from utils.utils_jwt import check_jwt_token
 
 from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation
+from .ws_notify import broadcast_group_sync
 from friends.services.friend_service import FriendService
 
 User = get_user_model()
+
+
+def _conversation_list_sort_key(row: dict):
+    """置顶优先；同置顶内按最后消息时间降序。时间戳统一为 float，避免与无消息会话的 '' 比较时 TypeError。"""
+    lm = row.get('last_message')
+    if not lm:
+        ts_val = 0.0
+    else:
+        raw = lm.get('timestamp')
+        if isinstance(raw, datetime):
+            ts_val = raw.timestamp()
+        else:
+            ts_val = 0.0
+    return (not row['is_pinned'], ts_val)
+
 
 # 与 users 群头像 data URL 上限一致（约 4MB 原图 Base64）
 MAX_GROUP_AVATAR_LEN = 6 * 1024 * 1024
@@ -75,15 +92,17 @@ def conversation_list(req: HttpRequest):
             conv_data["name"] = conv.name
             conv_data["avatar"] = conv.avatar if hasattr(conv, 'avatar') else ""
         else:
-            # 私聊，获取对方信息
-            other_user = conv.participants.exclude(user=req.user).first().user
+            other_part = conv.participants.exclude(user=req.user).first()
+            if other_part is None:
+                continue
+            other_user = other_part.user
             conv_data["name"] = other_user.username
             conv_data["avatar"] = other_user.avatar or ""
-        
+
         data.append(conv_data)
 
-    # 根据置顶和最后消息时间排序
-    data.sort(key=lambda x: (not x['is_pinned'], x['last_message']['timestamp'] if x['last_message'] else ''), reverse=True)
+    # 根据置顶和最后消息时间排序（时间键须同类可比，见 _conversation_list_sort_key）
+    data.sort(key=_conversation_list_sort_key, reverse=True)
 
     return request_success(data=data)
 
@@ -248,15 +267,6 @@ def group_manage(req: HttpRequest):
                         status=201,
                     )
 
-    avatar_raw = body.get("avatar")
-    group_avatar = ""
-    if avatar_raw not in (None, ""):
-        if not isinstance(avatar_raw, str):
-            return request_failed(400, "avatar must be a string", status_code=400)
-        if len(avatar_raw) > MAX_GROUP_AVATAR_LEN:
-            return request_failed(400, "Avatar data too large", status_code=400)
-        group_avatar = avatar_raw
-
     for mid in member_ids:
         try:
             other_user = User.objects.get(id=mid)
@@ -266,7 +276,7 @@ def group_manage(req: HttpRequest):
             return request_failed(400, f"User {mid} does not exist.", status_code=400)
 
     with transaction.atomic():
-        conv = Conversation.objects.create(is_group=True, name=group_name, avatar=group_avatar)
+        conv = Conversation.objects.create(is_group=True, name=group_name, avatar="")
         ConversationParticipant.objects.create(conversation=conv, user=req.user, role="owner")
         for mid in member_ids:
             member_user = User.objects.get(id=mid)
@@ -275,6 +285,18 @@ def group_manage(req: HttpRequest):
     if cache_key:
         cache.set(cache_key, conv.id, GROUP_CREATE_IDEMPOTENCY_TTL)
 
+    sync_user_ids = list(dict.fromkeys([req.user.id, *member_ids]))
+    broadcast_group_sync(
+        sync_user_ids,
+        {
+            "action": "created",
+            "conversation_id": conv.id,
+            "group_name": conv.name or "",
+            "avatar": "",
+            "creator_username": req.user.username,
+        },
+    )
+
     return JsonResponse(
         {
             "code": 0,
@@ -282,10 +304,64 @@ def group_manage(req: HttpRequest):
             "data": {
                 "conversation_id": conv.id,
                 "group_name": conv.name or "",
-                "avatar": conv.avatar or "",
+                "avatar": "",
             },
         },
         status=201,
+    )
+
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def group_avatar(req: HttpRequest, group_id: int):
+    """群主单独上传群头像（与建群请求分离以降低创建延时）。"""
+    if req.method != "PUT":
+        return BAD_METHOD
+
+    try:
+        conv = Conversation.objects.get(id=group_id, is_group=True)
+    except Conversation.DoesNotExist:
+        return request_failed(404, "Group not found", status_code=404)
+
+    try:
+        part = ConversationParticipant.objects.get(conversation=conv, user=req.user)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403, "not allowed", status_code=403)
+
+    if part.role != "owner":
+        return request_failed(403, "只有群主可以设置群头像", status_code=403)
+
+    body = req.json_data
+    avatar_raw = body.get("avatar")
+    if not isinstance(avatar_raw, str) or not avatar_raw.strip():
+        return request_failed(400, "avatar is required", status_code=400)
+    if len(avatar_raw) > MAX_GROUP_AVATAR_LEN:
+        return request_failed(400, "Avatar data too large", status_code=400)
+
+    conv.avatar = avatar_raw
+    conv.save(update_fields=["avatar"])
+
+    member_ids = list(
+        ConversationParticipant.objects.filter(conversation=conv).values_list("user_id", flat=True)
+    )
+    broadcast_group_sync(
+        member_ids,
+        {
+            "action": "avatar_updated",
+            "conversation_id": conv.id,
+            "group_name": conv.name or "",
+            "avatar": conv.avatar or "",
+        },
+    )
+
+    return JsonResponse(
+        {
+            "code": 0,
+            "info": "Succeed",
+            "data": {"conversation_id": conv.id, "avatar": conv.avatar or ""},
+        },
+        status=200,
     )
 
 

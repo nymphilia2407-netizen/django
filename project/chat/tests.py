@@ -94,6 +94,19 @@ class ChatAPITestCase(TestCase):
         self.assertEqual(conv['avatar'], "")  # 未设置头像时为空字符串
         print("    -> avatar 验证通过，无 'None' 字符串")
 
+    def test_conversation_list_mixed_empty_messages_sorts_ok(self):
+        """无消息群与有消息会话并存时，GET /api/conversations/ 须成功（排序键不可混用 datetime 与 str）"""
+        empty_group = Conversation.objects.create(is_group=True, name='Silent Group')
+        ConversationParticipant.objects.create(conversation=empty_group, user=self.user1, role='owner')
+
+        response = self.client.get('/api/conversations/', **self._auth_header(self.token1))
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['code'], 0)
+        ids = {c['conversation_id'] for c in body['data']}
+        self.assertIn(self.private_conv.id, ids)
+        self.assertIn(empty_group.id, ids)
+
     # ======================= 会话设置 =======================
     def test_update_conversation_settings(self):
         """置顶和免打扰设置"""
@@ -187,25 +200,55 @@ class ChatAPITestCase(TestCase):
         print(f"CREATE GROUP (non-friend): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 400)
 
-    def test_create_group_persists_avatar(self):
-        """群头像写入 Conversation.avatar 并在响应中返回"""
-        avatar_data = 'data:image/png;base64,AAA'
+    def test_create_group_persists_avatar_via_put(self):
+        """建群与头像分离：POST 不带头像，PUT /avatar 写入 Conversation.avatar"""
         response = self.client.post(
             '/api/groups/',
             data=json.dumps({
                 'group_name': 'Avatar Group',
                 'member_ids': [self.user2.id],
-                'avatar': avatar_data,
-                'client_request_id': 'test-avatar-1',
+                'client_request_id': 'test-avatar-put-1',
             }),
             content_type='application/json',
             **self._auth_header(self.token1),
         )
         self.assertEqual(response.status_code, 201)
-        body = response.json()
-        conv = Conversation.objects.get(id=body['data']['conversation_id'])
+        conv_id = response.json()['data']['conversation_id']
+        self.assertEqual(response.json()['data'].get('avatar'), '')
+
+        avatar_data = 'data:image/png;base64,BBB'
+        r2 = self.client.put(
+            f'/api/groups/{conv_id}/avatar',
+            data=json.dumps({'avatar': avatar_data}),
+            content_type='application/json',
+            **self._auth_header(self.token1),
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()['data'].get('avatar'), avatar_data)
+        conv = Conversation.objects.get(id=conv_id)
         self.assertEqual(conv.avatar, avatar_data)
-        self.assertEqual(body['data'].get('avatar'), avatar_data)
+
+    def test_put_group_avatar_non_owner_forbidden(self):
+        """非群主不可上传群头像"""
+        response = self.client.post(
+            '/api/groups/',
+            data=json.dumps({
+                'group_name': 'Own',
+                'member_ids': [self.user2.id],
+                'client_request_id': 'test-own-avatar-1',
+            }),
+            content_type='application/json',
+            **self._auth_header(self.token1),
+        )
+        self.assertEqual(response.status_code, 201)
+        conv_id = response.json()['data']['conversation_id']
+        r2 = self.client.put(
+            f'/api/groups/{conv_id}/avatar',
+            data=json.dumps({'avatar': 'data:image/png;base64,XX'}),
+            content_type='application/json',
+            **self._auth_header(self.token2),
+        )
+        self.assertEqual(r2.status_code, 403)
 
     def test_create_group_idempotent_client_request_id(self):
         """相同 client_request_id 重复 POST 只对应一个群"""
@@ -430,6 +473,7 @@ class ChatAPITestCase(TestCase):
             '/api/conversations/1/messages',
             '/api/groups/',
             '/api/groups/1',
+            '/api/groups/1/avatar',
             '/api/groups/1/members',
             '/api/groups/1/members/me',
             '/api/groups/1/announcements',
