@@ -99,6 +99,7 @@ def conversation_list(req: HttpRequest):
             other_user = other_part.user
             conv_data["name"] = other_user.username
             conv_data["avatar"] = other_user.avatar or ""
+            conv_data["other_user_id"] = other_user.id
 
         data.append(conv_data)
 

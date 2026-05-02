@@ -89,6 +89,7 @@ class ChatAPITestCase(TestCase):
         self.assertIsNotNone(conv)
         self.assertEqual(conv['type'], 'private')
         self.assertEqual(conv['name'], 'bob')
+        self.assertEqual(conv['other_user_id'], self.user2.id)
         self.assertEqual(conv['unread_count'], 1)
         self.assertEqual(conv['last_message']['content'], 'Hi Alice')
         self.assertEqual(conv['avatar'], "")  # 未设置头像时为空字符串
