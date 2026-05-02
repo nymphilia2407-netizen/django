@@ -644,7 +644,6 @@ def group_mute_member(req: HttpRequest,group_id: int,user_id: int):
 
     return request_success(info="Muted successfully")
 
-
 def _broadcast_mute_update(conv_id: int,user_id: int,muted_until):
     """向群内所有成员广播禁言状态变更"""
     member_ids=list(
