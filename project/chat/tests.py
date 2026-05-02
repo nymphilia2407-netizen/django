@@ -1,6 +1,7 @@
 import json
 from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from friends.models import Friendship
 from chat.models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation
 
@@ -25,6 +26,7 @@ class ChatAPITestCase(TestCase):
 
     def setUp(self):
         self.client = Client()
+        cache.clear()
 
         # 创建测试用户
         self.user1 = User.objects.create_user(username='alice', password='password123', email='alice@test.com')
@@ -184,6 +186,51 @@ class ChatAPITestCase(TestCase):
                                     **self._auth_header(self.token1))
         print(f"CREATE GROUP (non-friend): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 400)
+
+    def test_create_group_persists_avatar(self):
+        """群头像写入 Conversation.avatar 并在响应中返回"""
+        avatar_data = 'data:image/png;base64,AAA'
+        response = self.client.post(
+            '/api/groups/',
+            data=json.dumps({
+                'group_name': 'Avatar Group',
+                'member_ids': [self.user2.id],
+                'avatar': avatar_data,
+                'client_request_id': 'test-avatar-1',
+            }),
+            content_type='application/json',
+            **self._auth_header(self.token1),
+        )
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        conv = Conversation.objects.get(id=body['data']['conversation_id'])
+        self.assertEqual(conv.avatar, avatar_data)
+        self.assertEqual(body['data'].get('avatar'), avatar_data)
+
+    def test_create_group_idempotent_client_request_id(self):
+        """相同 client_request_id 重复 POST 只对应一个群"""
+        payload = {
+            'group_name': 'Same Group',
+            'member_ids': [self.user2.id],
+            'client_request_id': 'idem-duplicate-1',
+        }
+        r1 = self.client.post(
+            '/api/groups/',
+            data=json.dumps(payload),
+            content_type='application/json',
+            **self._auth_header(self.token1),
+        )
+        self.assertEqual(r1.status_code, 201)
+        id1 = r1.json()['data']['conversation_id']
+        r2 = self.client.post(
+            '/api/groups/',
+            data=json.dumps(payload),
+            content_type='application/json',
+            **self._auth_header(self.token1),
+        )
+        self.assertEqual(r2.status_code, 201)
+        self.assertEqual(r2.json()['data']['conversation_id'], id1)
+        self.assertEqual(Conversation.objects.filter(id=id1, is_group=True).count(), 1)
 
     # ======================= 群详情 =======================
     def test_group_detail_with_announcement(self):

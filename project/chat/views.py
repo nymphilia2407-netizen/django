@@ -1,8 +1,10 @@
 import json
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from django.db import transaction
 from django.db.models import Q, Count, Max, Subquery, OuterRef
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
@@ -12,6 +14,12 @@ from .models import Conversation, ConversationParticipant, Message, GroupAnnounc
 from friends.services.friend_service import FriendService
 
 User = get_user_model()
+
+# 与 users 群头像 data URL 上限一致（约 4MB 原图 Base64）
+MAX_GROUP_AVATAR_LEN = 6 * 1024 * 1024
+CLIENT_REQUEST_ID_MAX_LEN = 128
+GROUP_CREATE_IDEMPOTENCY_TTL = 120
+
 
 def jwt_required(view_func):
     def wrapper(req: HttpRequest, *args, **kwargs):
@@ -193,34 +201,92 @@ def conversation_messages(req: HttpRequest, conv_id: int):
 def group_manage(req: HttpRequest):
     if req.method != "POST":
         return BAD_METHOD
-    
-    body = json.loads(req.body.decode("utf-8"))
-    group_name = require(body, "group_name", "string")
-    member_ids = require(body, "member_ids", "list")
 
-    # 验证成员是否都是好友
+    body = req.json_data
+    group_name = require(body, "group_name", "string").strip()
+    member_ids_raw = require(body, "member_ids", "list")
+
+    if not group_name:
+        return request_failed(400, "group_name cannot be empty", status_code=400)
+
+    try:
+        member_ids = list(dict.fromkeys(int(mid) for mid in member_ids_raw))
+    except (ValueError, TypeError):
+        return request_failed(400, "member_ids must be a list of integers", status_code=400)
+
+    if len(member_ids) == 0:
+        return request_failed(400, "member_ids must contain at least one friend", status_code=400)
+
+    client_request_id = body.get("client_request_id")
+    cache_key = None
+    if client_request_id is not None:
+        if not isinstance(client_request_id, str):
+            return request_failed(400, "client_request_id must be a string", status_code=400)
+        client_request_id = client_request_id.strip()
+        if len(client_request_id) > CLIENT_REQUEST_ID_MAX_LEN:
+            return request_failed(400, "client_request_id too long", status_code=400)
+        if client_request_id:
+            cache_key = f"grp_create:{req.user.id}:{client_request_id}"
+            cached_conv_id = cache.get(cache_key)
+            if cached_conv_id is not None:
+                try:
+                    conv_existing = Conversation.objects.get(id=int(cached_conv_id), is_group=True)
+                    ConversationParticipant.objects.get(conversation=conv_existing, user=req.user)
+                except (Conversation.DoesNotExist, ConversationParticipant.DoesNotExist, ValueError, TypeError):
+                    cache.delete(cache_key)
+                else:
+                    return JsonResponse(
+                        {
+                            "code": 0,
+                            "info": "Group created",
+                            "data": {
+                                "conversation_id": conv_existing.id,
+                                "group_name": conv_existing.name or "",
+                                "avatar": getattr(conv_existing, "avatar", "") or "",
+                            },
+                        },
+                        status=201,
+                    )
+
+    avatar_raw = body.get("avatar")
+    group_avatar = ""
+    if avatar_raw not in (None, ""):
+        if not isinstance(avatar_raw, str):
+            return request_failed(400, "avatar must be a string", status_code=400)
+        if len(avatar_raw) > MAX_GROUP_AVATAR_LEN:
+            return request_failed(400, "Avatar data too large", status_code=400)
+        group_avatar = avatar_raw
+
     for mid in member_ids:
         try:
             other_user = User.objects.get(id=mid)
             if not FriendService.are_friends(req.user, other_user):
-                return request_failed(400, f"User {mid} is not your friend.", status_code=400)  
+                return request_failed(400, f"User {mid} is not your friend.", status_code=400)
         except User.DoesNotExist:
-            return request_failed(400, f"User {mid} does not exist.", status_code=400)          
+            return request_failed(400, f"User {mid} does not exist.", status_code=400)
 
-    # 创建群聊和参与者
-    conv = Conversation.objects.create(is_group=True, name=group_name)
-    
-    # 添加群主
-    ConversationParticipant.objects.create(conversation=conv, user=req.user, role='owner')
-    # 添加成员
-    for mid in member_ids:
-        member_user = User.objects.get(id=mid)
-        ConversationParticipant.objects.create(conversation=conv, user=member_user, role='member')
+    with transaction.atomic():
+        conv = Conversation.objects.create(is_group=True, name=group_name, avatar=group_avatar)
+        ConversationParticipant.objects.create(conversation=conv, user=req.user, role="owner")
+        for mid in member_ids:
+            member_user = User.objects.get(id=mid)
+            ConversationParticipant.objects.create(conversation=conv, user=member_user, role="member")
 
-    return JsonResponse({
-        "code": 0, "info": "Group created",
-        "data": {"conversation_id": conv.id, "group_name": conv.name}
-    }, status=201)
+    if cache_key:
+        cache.set(cache_key, conv.id, GROUP_CREATE_IDEMPOTENCY_TTL)
+
+    return JsonResponse(
+        {
+            "code": 0,
+            "info": "Group created",
+            "data": {
+                "conversation_id": conv.id,
+                "group_name": conv.name or "",
+                "avatar": conv.avatar or "",
+            },
+        },
+        status=201,
+    )
 
 
 @csrf_exempt
@@ -242,6 +308,7 @@ def group_detail(req: HttpRequest, group_id: int):
 
     data = {
         "group_name": conv.name,
+        "avatar": getattr(conv, "avatar", "") or "",
         "members": [{"user_id": m.user.id, "username": m.user.username, "role": m.role} for m in members],
         "announcements": [
             {

@@ -184,3 +184,11 @@ CORS_ALLOW_HEADERS = [
     'authorization',
     'content-type',
 ]
+
+# 群聊创建幂等（client_request_id）等短时缓存；未配置 Redis 时使用进程内缓存
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'bigHW-default-cache',
+    }
+}
