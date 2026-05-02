@@ -95,13 +95,16 @@ def conversation_list(req: HttpRequest):
             conv_data["name"]=conv.name
             conv_data["avatar"]=conv.avatar if hasattr(conv,'avatar') else ""
         else:
-            other_part=conv.participants.exclude(user=req.user).first()
+            other_part = conv.participants.exclude(user=req.user).first()
             if other_part is None:
                 continue
-            other_user=other_part.user
-            conv_data["name"]=other_user.username
-            conv_data["avatar"]=other_user.avatar or ""
-            conv_data["other_user_id"]=other_user.id
+            other_user = other_part.user
+            # 私聊会话：如果双方不是好友，则不显示
+            if not FriendService.are_friends(req.user, other_user):
+                continue
+            conv_data["name"] = other_user.username
+            conv_data["avatar"] = other_user.avatar or ""
+            conv_data["other_user_id"] = other_user.id
 
         data.append(conv_data)
 
