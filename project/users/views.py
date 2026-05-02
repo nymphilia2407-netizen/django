@@ -206,7 +206,8 @@ def search_users(req: HttpRequest):
     else:
         return request_success(data=[])
 
-    friend_ids = [u.id for u in FriendService.get_friends(current_user)]
+    friend_rows = FriendService.get_friends(current_user)
+    friend_ids = [row["user"].id for row in friend_rows]
     users = list(
         base.exclude(id=current_user.id)
         .exclude(id__in=friend_ids)

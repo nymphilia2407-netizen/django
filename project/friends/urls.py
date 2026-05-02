@@ -4,6 +4,8 @@ from . import views
 urlpatterns = [
     # GET /api/friends
     path('', views.get_friend_list, name='friend-list'),
+    # GET /api/friends/requests/sent（需写在 requests 与 requests/<id>/… 之前）
+    path('requests/sent', views.get_sent_requests, name='friend-requests-sent'),
     # GET, POST /api/friends/requests
     path('requests', views.friend_requests_dispatch, name='friend-requests'),
     # POST /api/friends/requests/<request_id>/accept
