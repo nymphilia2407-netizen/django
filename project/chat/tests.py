@@ -2,6 +2,8 @@ import json
 from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.utils import timezone
+from datetime import timedelta
 from friends.models import Friendship
 from chat.models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation
 
@@ -21,6 +23,7 @@ class ChatAPITestCase(TestCase):
     - 成员管理（移除、权限变更）
     - 退出群聊（普通成员、群主限制）
     - 群公告（发布权限）
+    - 成员禁言（设置/解除、权限校验、时间校验、群详情中的禁言状态）
     - 权限与认证（未登录、非成员）
     """
 
@@ -465,6 +468,183 @@ class ChatAPITestCase(TestCase):
         self.assertEqual(response.json()['code'], 3)
         print("    -> 权限不足，正确返回 403")
 
+    # ======================= 成员禁言 =======================
+    def test_mute_member_success(self):
+        """群主成功禁言一位成员，并检查群详情中的禁言状态"""
+        group = Conversation.objects.create(is_group=True, name='Mute Test')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        member = ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
+
+        # 设置未来1小时的禁言
+        until = timezone.now() + timedelta(hours=1)
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user2.id}/mute/',
+            data=json.dumps({'muted_until': until.isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token1)
+        )
+        print(f"MUTE MEMBER: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        member.refresh_from_db()
+        self.assertIsNotNone(member.muted_until)
+        self.assertAlmostEqual(member.muted_until, until, delta=timedelta(seconds=1))
+
+        # 通过群详情查看禁言状态
+        detail_resp = self.client.get(f'/api/groups/{group.id}/', **self._auth_header(self.token1))
+        members = detail_resp.json()['data']['members']
+        muted_user = [m for m in members if m['user_id'] == self.user2.id][0]
+        self.assertEqual(muted_user['role'], 'member')
+        self.assertTrue(muted_user['is_muted'])
+        self.assertIsNotNone(muted_user['muted_until'])
+        print("    -> 群详情中禁言状态正确")
+
+    def test_unmute_member_success(self):
+        """解除禁言：设置 muted_until 为 null"""
+        group = Conversation.objects.create(is_group=True, name='Unmute')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        member = ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member',
+                                                        muted_until=timezone.now() + timedelta(hours=1))
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user2.id}/mute/',
+            data=json.dumps({'muted_until': None}),
+            content_type='application/json',
+            **self._auth_header(self.token1)
+        )
+        print(f"UNMUTE MEMBER: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        member.refresh_from_db()
+        self.assertIsNone(member.muted_until)
+        print("    -> 禁言已解除")
+
+    def test_admin_can_mute_member(self):
+        """管理员可以禁言普通成员"""
+        group = Conversation.objects.create(is_group=True, name='AdminMute')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='admin')  # bob 是管理员
+        member = ConversationParticipant.objects.create(conversation=group, user=self.user3, role='member')
+
+        until = timezone.now() + timedelta(minutes=30)
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user3.id}/mute/',
+            data=json.dumps({'muted_until': until.isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token2)  # bob (admin) 操作
+        )
+        print(f"ADMIN MUTE MEMBER: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        member.refresh_from_db()
+        self.assertIsNotNone(member.muted_until)
+        print("    -> 管理员成功禁言普通成员")
+
+    def test_admin_cannot_mute_admin(self):
+        """管理员不能禁言其他管理员"""
+        group = Conversation.objects.create(is_group=True, name='AdminMuteAdmin')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        conv_admin = ConversationParticipant.objects.create(conversation=group, user=self.user2, role='admin')
+        # user3 也是管理员
+        ConversationParticipant.objects.create(conversation=group, user=self.user3, role='admin')
+
+        until = timezone.now() + timedelta(hours=1)
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user3.id}/mute/',
+            data=json.dumps({'muted_until': until.isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token2)  # bob (admin) 试图禁言另一个 admin
+        )
+        print(f"ADMIN MUTE ADMIN: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 403)  # 预期拒绝
+        print("    -> 管理员无法禁言同级别管理员")
+
+    def test_admin_cannot_mute_owner(self):
+        """管理员不能禁言群主"""
+        group = Conversation.objects.create(is_group=True, name='AdminMuteOwner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='admin')
+
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user1.id}/mute/',
+            data=json.dumps({'muted_until': (timezone.now() + timedelta(hours=1)).isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token2)  # admin 试图禁言群主
+        )
+        print(f"ADMIN MUTE OWNER: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 403)
+        print("    -> 管理员无法禁言群主")
+
+    def test_mute_invalid_time_format(self):
+        """禁言时间格式错误返回 400"""
+        group = Conversation.objects.create(is_group=True, name='BadTime')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
+
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user2.id}/mute/',
+            data=json.dumps({'muted_until': 'not-a-datetime'}),
+            content_type='application/json',
+            **self._auth_header(self.token1)
+        )
+        print(f"MUTE BAD TIME: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 400)
+        print("    -> 非法时间格式被拒绝")
+
+    def test_mute_past_time_rejected(self):
+        """禁止将禁言结束时间设为过去"""
+        group = Conversation.objects.create(is_group=True, name='PastMute')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
+
+        past = timezone.now() - timedelta(hours=1)
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user2.id}/mute/',
+            data=json.dumps({'muted_until': past.isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token1)
+        )
+        print(f"MUTE PAST TIME: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 400)
+        print("    -> 过去的时间被拒绝")
+
+    def test_mute_yourself_forbidden(self):
+        """不能禁言自己（业务保护）"""
+        group = Conversation.objects.create(is_group=True, name='SelfMute')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')  # user1 自己是群主
+
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user1.id}/mute/',
+            data=json.dumps({'muted_until': (timezone.now() + timedelta(hours=1)).isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token1)
+        )
+        print(f"MUTE SELF: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 400)
+        print("    -> 自我禁言被拒绝")
+
+    def test_mute_requires_authentication(self):
+        """未登录状态访问禁言接口应返回 401"""
+        group = Conversation.objects.create(is_group=True, name='AuthMute')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        resp = self.client.patch(f'/api/groups/{group.id}/members/{self.user1.id}/mute/')
+        print(f"UNAUTH MUTE: {resp.status_code}")
+        self.assertIn(resp.status_code, [401, 405])
+
+    def test_mute_non_member_forbidden(self):
+        """非群成员不能使用禁言接口"""
+        group = Conversation.objects.create(is_group=True, name='NonMemberMute')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        # user2 不是群成员
+        resp = self.client.patch(
+            f'/api/groups/{group.id}/members/{self.user1.id}/mute/',
+            data=json.dumps({'muted_until': (timezone.now() + timedelta(hours=1)).isoformat()}),
+            content_type='application/json',
+            **self._auth_header(self.token2)
+        )
+        print(f"NON-MEMBER MUTE: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 403)
+        print("    -> 非成员被拒绝访问")
+
+    # 注意：禁言后发送消息被拒绝的逻辑实现在 WebSocket 消费者中 (consumers.py)，
+    # 测试该行为需要使用 WebSocket 测试客户端，不属于本 HTTP API 测试范围。
+
     # ======================= 权限与认证 =======================
     def test_unauthenticated_access(self):
         """未认证访问受保护接口应返回 401 或 405"""
@@ -478,6 +658,7 @@ class ChatAPITestCase(TestCase):
             '/api/groups/1/members/',
             '/api/groups/1/members/me/',
             '/api/groups/1/announcements/',
+            '/api/groups/1/members/1/mute/',  # 禁言端点
         ]
         for url in urls:
             response = self.client.get(url)

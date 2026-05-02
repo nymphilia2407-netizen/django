@@ -3,58 +3,58 @@ from django.conf import settings
 
 class Conversation(models.Model):
     """会话模型 (私聊或群聊)"""
-    is_group = models.BooleanField(default=False)
-    name = models.CharField(max_length=128, blank=True, null=True) # 群聊名称
-    avatar = models.TextField(blank=True, default="")              # 会话头像（群聊可自定义）
-    created_at = models.DateTimeField(auto_now_add=True)
+    is_group=models.BooleanField(default=False)
+    name=models.CharField(max_length=128,blank=True,null=True) # 群聊名称
+    avatar=models.TextField(blank=True,default="")             # 会话头像（群聊可自定义）
+    created_at=models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.name if self.name else f"Conversation {self.id}"
 
 class ConversationParticipant(models.Model):
     """会话参与者与设置"""
-    ROLE_CHOICES = (('owner', 'Owner'), ('admin', 'Admin'), ('member', 'Member'))
+    ROLE_CHOICES=(('owner','Owner'),('admin','Admin'),('member','Member'))
     
-    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='participants')
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='member')
-    is_muted = models.BooleanField(default=False)
-    is_pinned = models.BooleanField(default=False)
-    last_read_message_id = models.BigIntegerField(null=True, blank=True)
+    conversation=models.ForeignKey(Conversation,on_delete=models.CASCADE,related_name='participants')
+    user=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE)
+    role=models.CharField(max_length=10,choices=ROLE_CHOICES,default='member')
+    is_muted=models.BooleanField(default=False)
+    is_pinned=models.BooleanField(default=False)
+    last_read_message_id=models.BigIntegerField(null=True,blank=True)
+    muted_until=models.DateTimeField(null=True,blank=True,verbose_name='禁言截止时间')
 
     class Meta:
-        unique_together = ('conversation', 'user')
+        unique_together=('conversation','user')
 
 class Message(models.Model):
     """聊天记录"""
-    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='messages')
-    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
-    content = models.TextField()
-    timestamp = models.DateTimeField(auto_now_add=True)
-    reply_to = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replies')
-    is_deleted = models.BooleanField(default=False) # 逻辑删除
-    reply_count = models.PositiveIntegerField(default=0)
-    
+    conversation=models.ForeignKey(Conversation,on_delete=models.CASCADE,related_name='messages')
+    sender=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
+    content=models.TextField()
+    timestamp=models.DateTimeField(auto_now_add=True)
+    reply_to=models.ForeignKey('self',on_delete=models.SET_NULL,null=True,blank=True,related_name='replies')
+    is_deleted=models.BooleanField(default=False) # 逻辑删除
+    reply_count=models.PositiveIntegerField(default=0)
 
 class GroupAnnouncement(models.Model):
     """群公告"""
-    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='announcements')
-    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
-    content = models.TextField()
-    created_at = models.DateTimeField(auto_now_add=True)
+    conversation=models.ForeignKey(Conversation,on_delete=models.CASCADE,related_name='announcements')
+    author=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
+    content=models.TextField()
+    created_at=models.DateTimeField(auto_now_add=True)
 
 class GroupInvitation(models.Model):
     """邀请和审核"""
-    STATUS_CHOICES = (
-        ('pending', 'Pending'),
-        ('accepted', 'Accepted'),
-        ('rejected', 'Rejected'),
+    STATUS_CHOICES=(
+        ('pending','Pending'),
+        ('accepted','Accepted'),
+        ('rejected','Rejected'),
     )
-    group = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='invitations')
-    inviter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='sent_invitations')
-    invitee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='received_invitations')
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
-    created_at = models.DateTimeField(auto_now_add=True)
+    group=models.ForeignKey(Conversation,on_delete=models.CASCADE,related_name='invitations')
+    inviter=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE,related_name='sent_invitations')
+    invitee=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE,related_name='received_invitations')
+    status=models.CharField(max_length=10,choices=STATUS_CHOICES,default='pending')
+    created_at=models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ('group', 'invitee')
+        unique_together=('group','invitee')

@@ -2,7 +2,10 @@ import json
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.db import transaction
+from django.utils import timezone
+
 from .models import Message, Conversation, ConversationParticipant
+
 
 class ChatConsumer(AsyncWebsocketConsumer):
 
@@ -72,11 +75,17 @@ class ChatConsumer(AsyncWebsocketConsumer):
         conv_id = data.get("conversation_id")
         content = data.get("content")
 
-        reply_to_id = data.get("reply_to_id")          # 保留 API 文档必需参数
-        client_id = data.get("client_id")              # 可选前端乐观更新 ID
+        reply_to_id = data.get("reply_to_id")
+        client_id = data.get("client_id")
 
         if not all([conv_id, content]):
             await self.send_error("Missing conversation_id or content")
+            return
+
+        # 禁言检查（仅群聊生效）
+        muted = await self.is_user_muted(conv_id)
+        if muted:
+            await self.send_error("You are muted in this group")
             return
 
         message = await self.save_message(conv_id, content, reply_to_id)
@@ -105,14 +114,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         "sender_username": message.reply_to.sender.username,
                         "content": message.reply_to.content
                     } if message.reply_to else None,
-                    # 如果前端提供了 client_id，回传以便前端替换临时消息
                     "client_id": client_id if client_id else None
                 }
             }
         )
 
     async def handle_subscribe_room(self, data):
-        """加入 room_<id>，用于建群/入群后无需重连即可收到 new_message 广播。"""
+        """加入 room_<id>"""
         if not data:
             await self.send_error("Missing data")
             return
@@ -146,22 +154,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if not all([conv_id, last_read_id]):
             await self.send_error("Missing conversation_id or last_read_message_id")
             return
-        
-        await self.mark_as_read(conv_id, last_read_id)
 
-        # await self.mark_as_read(room_id, last_message_id)
-        # # 广播已读回执给房间内其他成员 这个API里没有说要做
-        # await self.channel_layer.group_send(
-        #     f"room_{room_id}",
-        #     {
-        #         "type": "message_read",
-        #         "data": {
-        #             "conversation_id": room_id,
-        #             "reader_id": self.user.id,
-        #             "last_message_id": last_message_id,
-        #         }
-        #     }
-        # )
+        await self.mark_as_read(conv_id, last_read_id)
 
     # 推送到客户端
     async def chat_message(self, event):
@@ -189,7 +183,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "message": message
         }))
 
+    # ======================
     # 数据库操作
+    # ======================
+
     @database_sync_to_async
     def get_user_rooms(self):
         return list(
@@ -205,23 +202,45 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).exists()
 
     @database_sync_to_async
+    def is_user_muted(self, conv_id: int) -> bool:
+        """检查用户是否在群中被禁言"""
+        try:
+            participant = ConversationParticipant.objects.select_related("conversation").get(
+                conversation_id=conv_id,
+                user=self.user
+            )
+        except ConversationParticipant.DoesNotExist:
+            return False
+
+        # 只对群聊生效
+        if not participant.conversation.is_group:
+            return False
+
+        if participant.muted_until and participant.muted_until > timezone.now():
+            return True
+
+        return False
+
+    @database_sync_to_async
     @transaction.atomic
     def save_message(self, conv_id, content, reply_to_id):
         try:
-            # 验证用户是否在会话中
             if not ConversationParticipant.objects.filter(conversation_id=conv_id, user=self.user).exists():
                 return None
 
             conversation = Conversation.objects.get(id=conv_id)
-            
+
             reply_to_msg = None
             if reply_to_id:
                 try:
-                    reply_to_msg = Message.objects.select_for_update().get(id=reply_to_id, conversation=conversation)
+                    reply_to_msg = Message.objects.select_for_update().get(
+                        id=reply_to_id,
+                        conversation=conversation
+                    )
                     reply_to_msg.reply_count += 1
                     reply_to_msg.save()
                 except Message.DoesNotExist:
-                    pass # 回复的消息不存在，忽略
+                    pass
 
             return Message.objects.create(
                 conversation=conversation,

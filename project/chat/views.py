@@ -1,86 +1,88 @@
 import json
 from datetime import datetime
-from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.http import HttpRequest,HttpResponse,JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.db import transaction
-from django.db.models import Q, Count, Max, Subquery, OuterRef
+from django.db.models import Q,Count,Max,Subquery,OuterRef
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
-from utils.utils_request import BAD_METHOD, request_failed, request_success
-from utils.utils_require import CheckRequire, require
+from utils.utils_request import BAD_METHOD,request_failed,request_success
+from utils.utils_require import CheckRequire,require
 from utils.utils_jwt import check_jwt_token
 
-from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation
+from .models import Conversation,ConversationParticipant,Message,GroupAnnouncement,GroupInvitation
 from .ws_notify import broadcast_group_sync
 from friends.services.friend_service import FriendService
 
-User = get_user_model()
+User=get_user_model()
 
 
 def _conversation_list_sort_key(row: dict):
     """置顶优先；同置顶内按最后消息时间降序。时间戳统一为 float，避免与无消息会话的 '' 比较时 TypeError。"""
-    lm = row.get('last_message')
+    lm=row.get('last_message')
     if not lm:
-        ts_val = 0.0
+        ts_val=0.0
     else:
-        raw = lm.get('timestamp')
-        if isinstance(raw, datetime):
-            ts_val = raw.timestamp()
+        raw=lm.get('timestamp')
+        if isinstance(raw,datetime):
+            ts_val=raw.timestamp()
         else:
-            ts_val = 0.0
-    return (not row['is_pinned'], ts_val)
+            ts_val=0.0
+    return (not row['is_pinned'],ts_val)
 
 
 # 与 users 群头像 data URL 上限一致（约 4MB 原图 Base64）
-MAX_GROUP_AVATAR_LEN = 6 * 1024 * 1024
-CLIENT_REQUEST_ID_MAX_LEN = 128
-GROUP_CREATE_IDEMPOTENCY_TTL = 120
+MAX_GROUP_AVATAR_LEN=6 * 1024 * 1024
+CLIENT_REQUEST_ID_MAX_LEN=128
+GROUP_CREATE_IDEMPOTENCY_TTL=120
 
 
 def jwt_required(view_func):
-    def wrapper(req: HttpRequest, *args, **kwargs):
-        token = req.headers.get('Authorization', '').split(' ')[-1]
-        payload = check_jwt_token(token)
+    def wrapper(req: HttpRequest,*args,**kwargs):
+        token=req.headers.get('Authorization','').split(' ')[-1]
+        payload=check_jwt_token(token)
         if not payload:
-            return JsonResponse({"code": 2, "info": "Invalid or expired JWT"}, status=401)
+            return JsonResponse({"code": 2,"info": "Invalid or expired JWT"},status=401)
         
         try:
-            req.user = User.objects.get(id=payload['user_id'])
-            return view_func(req, *args, **kwargs)
+            req.user=User.objects.get(id=payload['user_id'])
+            return view_func(req,*args,**kwargs)
         except User.DoesNotExist:
-            return JsonResponse({"code": 2, "info": "User not found"}, status=401)
+            return JsonResponse({"code": 2,"info": "User not found"},status=401)
     return wrapper
 
 @csrf_exempt
 @CheckRequire
 @jwt_required
 def conversation_list(req: HttpRequest):
-    if req.method != "GET":
+    if req.method !="GET":
         return BAD_METHOD
 
     # 获取用户参与的所有会话
-    user_participations = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
+    user_participations=ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
 
     # 子查询获取每个会话的最后一条消息
-    last_message_subquery = Message.objects.filter(
+    last_message_subquery=Message.objects.filter(
         conversation=OuterRef('conversation_id')
-    ).order_by('-timestamp').values('content', 'timestamp')[:1]
+    ).order_by('-timestamp').values('content','timestamp')[:1]
 
-    data = []
+    data=[]
     for part in user_participations:
-        conv = part.conversation
-        last_message_info = conv.messages.order_by('-timestamp').values('content', 'timestamp').first()
+        conv=part.conversation
+        last_message_info=conv.messages.order_by('-timestamp').values('content','timestamp').first()
 
         # 未读：仅统计「他人发送」且尚未越过已读游标的消息；自己发的消息不应计入角标
-        lr = part.last_read_message_id
-        base_qs = conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id)
+        lr=part.last_read_message_id
+        base_qs=conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id)
         if lr is not None:
-            unread_count = base_qs.filter(id__gt=lr).count()
+            unread_count=base_qs.filter(id__gt=lr).count()
         else:
-            unread_count = base_qs.count()
+            unread_count=base_qs.count()
 
-        conv_data = {
+        conv_data={
             "conversation_id": conv.id,
             "type": "group" if conv.is_group else "private",
             "is_pinned": part.is_pinned,
@@ -90,21 +92,21 @@ def conversation_list(req: HttpRequest):
         }
 
         if conv.is_group:
-            conv_data["name"] = conv.name
-            conv_data["avatar"] = conv.avatar if hasattr(conv, 'avatar') else ""
+            conv_data["name"]=conv.name
+            conv_data["avatar"]=conv.avatar if hasattr(conv,'avatar') else ""
         else:
-            other_part = conv.participants.exclude(user=req.user).first()
+            other_part=conv.participants.exclude(user=req.user).first()
             if other_part is None:
                 continue
-            other_user = other_part.user
-            conv_data["name"] = other_user.username
-            conv_data["avatar"] = other_user.avatar or ""
-            conv_data["other_user_id"] = other_user.id
+            other_user=other_part.user
+            conv_data["name"]=other_user.username
+            conv_data["avatar"]=other_user.avatar or ""
+            conv_data["other_user_id"]=other_user.id
 
         data.append(conv_data)
 
     # 根据置顶和最后消息时间排序（时间键须同类可比，见 _conversation_list_sort_key）
-    data.sort(key=_conversation_list_sort_key, reverse=True)
+    data.sort(key=_conversation_list_sort_key,reverse=True)
 
     return request_success(data=data)
 
@@ -112,23 +114,23 @@ def conversation_list(req: HttpRequest):
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def conversation_settings(req: HttpRequest, conv_id: int):
-    if req.method != "PUT":
+def conversation_settings(req: HttpRequest,conv_id: int):
+    if req.method !="PUT":
         return BAD_METHOD
     
     try:
-        participant = ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
+        participant=ConversationParticipant.objects.get(conversation_id=conv_id,user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(404, "Conversation not found", status_code=404)  
+        return request_failed(404,"Conversation not found",status_code=404)  
 
-    body = json.loads(req.body.decode("utf-8"))
-    is_pinned = body.get("is_pinned")
-    is_muted = body.get("is_muted")
+    body=json.loads(req.body.decode("utf-8"))
+    is_pinned=body.get("is_pinned")
+    is_muted=body.get("is_muted")
 
     if is_pinned is not None:
-        participant.is_pinned = is_pinned
+        participant.is_pinned=is_pinned
     if is_muted is not None:
-        participant.is_muted = is_muted
+        participant.is_muted=is_muted
     
     participant.save()
     return request_success(info="Succeed")
@@ -137,62 +139,62 @@ def conversation_settings(req: HttpRequest, conv_id: int):
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def conversation_messages(req: HttpRequest, conv_id: int):
+def conversation_messages(req: HttpRequest,conv_id: int):
     try:
-        ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
+        ConversationParticipant.objects.get(conversation_id=conv_id,user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "Permission denied", status_code=403)  
+        return request_failed(403,"Permission denied",status_code=403)  
 
-    if req.method == "GET":
+    if req.method=="GET":
         # ---------- 解析查询参数 ----------
-        start_time = req.GET.get('start_time')          # ISO时间字符串
-        sender_id = req.GET.get('sender_id')            # 可传数字
-        page = int(req.GET.get('page', 1))              # 默认第1页
-        page_size = int(req.GET.get('page_size', 20))   # 默认每页20条
+        start_time=req.GET.get('start_time')          # ISO时间字符串
+        sender_id=req.GET.get('sender_id')            # 可传数字
+        page=int(req.GET.get('page',1))              # 默认第1页
+        page_size=int(req.GET.get('page_size',20))   # 默认每页20条
 
         # ---------- 构建查询 ----------
-        messages_qs = Message.objects.filter(conversation_id=conv_id, is_deleted=False)
+        messages_qs=Message.objects.filter(conversation_id=conv_id,is_deleted=False)
 
         # 时间筛选（假设 start_time 表示获取该时间及之后的消息）
         if start_time:
-            messages_qs = messages_qs.filter(timestamp__gte=start_time)
+            messages_qs=messages_qs.filter(timestamp__gte=start_time)
 
         # 发送者筛选
         if sender_id:
-            messages_qs = messages_qs.filter(sender_id=int(sender_id))
+            messages_qs=messages_qs.filter(sender_id=int(sender_id))
 
         # 预加载发送者与回复消息的发送者，避免 N+1 查询
-        messages_qs = messages_qs.select_related('sender', 'reply_to__sender')
+        messages_qs=messages_qs.select_related('sender','reply_to__sender')
 
         # 按时间倒序（最新的在前）
-        messages_qs = messages_qs.order_by('-timestamp')
+        messages_qs=messages_qs.order_by('-timestamp')
 
         # ---------- 分页 ----------
-        from django.core.paginator import Paginator, EmptyPage
+        from django.core.paginator import Paginator,EmptyPage
 
-        paginator = Paginator(messages_qs, page_size)
+        paginator=Paginator(messages_qs,page_size)
         try:
-            page_obj = paginator.page(page)
+            page_obj=paginator.page(page)
         except EmptyPage:
             # 超出页码范围时返回空列表，current_page 保持为请求的页
-            page_obj = []
-            current_page = page
-            total_pages = paginator.num_pages
+            page_obj=[]
+            current_page=page
+            total_pages=paginator.num_pages
         else:
-            current_page = page_obj.number
-            total_pages = paginator.num_pages
+            current_page=page_obj.number
+            total_pages=paginator.num_pages
 
         # 根据 page_obj 是否为空来准备消息数据
-        if page_obj == []:
-            messages_data = []
+        if page_obj==[]:
+            messages_data=[]
         else:
-            messages_data = [
+            messages_data=[
                 {
                     "message_id": msg.id,
                     "sender": {
                         "user_id": msg.sender.id,
                         "username": msg.sender.username,
-                        "avatar": getattr(msg.sender, "avatar", "") or "",
+                        "avatar": getattr(msg.sender,"avatar","") or "",
                     }
                     if msg.sender
                     else None,
@@ -214,7 +216,7 @@ def conversation_messages(req: HttpRequest, conv_id: int):
             "current_page": current_page
         })
     
-    elif req.method == "DELETE":
+    elif req.method=="DELETE":
         # 逻辑删除，实际项目中应添加一个关联表来记录用户删除了哪些消息
         # 此处为简化实现，直接返回成功
         return HttpResponse(status=204)
@@ -226,40 +228,40 @@ def conversation_messages(req: HttpRequest, conv_id: int):
 @CheckRequire
 @jwt_required
 def group_manage(req: HttpRequest):
-    if req.method != "POST":
+    if req.method !="POST":
         return BAD_METHOD
 
-    body = req.json_data
-    group_name = require(body, "group_name", "string").strip()
-    member_ids_raw = require(body, "member_ids", "list")
+    body=req.json_data
+    group_name=require(body,"group_name","string").strip()
+    member_ids_raw=require(body,"member_ids","list")
 
     if not group_name:
-        return request_failed(400, "group_name cannot be empty", status_code=400)
+        return request_failed(400,"group_name cannot be empty",status_code=400)
 
     try:
-        member_ids = list(dict.fromkeys(int(mid) for mid in member_ids_raw))
-    except (ValueError, TypeError):
-        return request_failed(400, "member_ids must be a list of integers", status_code=400)
+        member_ids=list(dict.fromkeys(int(mid) for mid in member_ids_raw))
+    except (ValueError,TypeError):
+        return request_failed(400,"member_ids must be a list of integers",status_code=400)
 
-    if len(member_ids) == 0:
-        return request_failed(400, "member_ids must contain at least one friend", status_code=400)
+    if len(member_ids)==0:
+        return request_failed(400,"member_ids must contain at least one friend",status_code=400)
 
-    client_request_id = body.get("client_request_id")
-    cache_key = None
+    client_request_id=body.get("client_request_id")
+    cache_key=None
     if client_request_id is not None:
-        if not isinstance(client_request_id, str):
-            return request_failed(400, "client_request_id must be a string", status_code=400)
-        client_request_id = client_request_id.strip()
+        if not isinstance(client_request_id,str):
+            return request_failed(400,"client_request_id must be a string",status_code=400)
+        client_request_id=client_request_id.strip()
         if len(client_request_id) > CLIENT_REQUEST_ID_MAX_LEN:
-            return request_failed(400, "client_request_id too long", status_code=400)
+            return request_failed(400,"client_request_id too long",status_code=400)
         if client_request_id:
-            cache_key = f"grp_create:{req.user.id}:{client_request_id}"
-            cached_conv_id = cache.get(cache_key)
+            cache_key=f"grp_create:{req.user.id}:{client_request_id}"
+            cached_conv_id=cache.get(cache_key)
             if cached_conv_id is not None:
                 try:
-                    conv_existing = Conversation.objects.get(id=int(cached_conv_id), is_group=True)
-                    ConversationParticipant.objects.get(conversation=conv_existing, user=req.user)
-                except (Conversation.DoesNotExist, ConversationParticipant.DoesNotExist, ValueError, TypeError):
+                    conv_existing=Conversation.objects.get(id=int(cached_conv_id),is_group=True)
+                    ConversationParticipant.objects.get(conversation=conv_existing,user=req.user)
+                except (Conversation.DoesNotExist,ConversationParticipant.DoesNotExist,ValueError,TypeError):
                     cache.delete(cache_key)
                 else:
                     return JsonResponse(
@@ -269,7 +271,7 @@ def group_manage(req: HttpRequest):
                             "data": {
                                 "conversation_id": conv_existing.id,
                                 "group_name": conv_existing.name or "",
-                                "avatar": getattr(conv_existing, "avatar", "") or "",
+                                "avatar": getattr(conv_existing,"avatar","") or "",
                             },
                         },
                         status=201,
@@ -277,23 +279,23 @@ def group_manage(req: HttpRequest):
 
     for mid in member_ids:
         try:
-            other_user = User.objects.get(id=mid)
-            if not FriendService.are_friends(req.user, other_user):
-                return request_failed(400, f"User {mid} is not your friend.", status_code=400)
+            other_user=User.objects.get(id=mid)
+            if not FriendService.are_friends(req.user,other_user):
+                return request_failed(400,f"User {mid} is not your friend.",status_code=400)
         except User.DoesNotExist:
-            return request_failed(400, f"User {mid} does not exist.", status_code=400)
+            return request_failed(400,f"User {mid} does not exist.",status_code=400)
 
     with transaction.atomic():
-        conv = Conversation.objects.create(is_group=True, name=group_name, avatar="")
-        ConversationParticipant.objects.create(conversation=conv, user=req.user, role="owner")
+        conv=Conversation.objects.create(is_group=True,name=group_name,avatar="")
+        ConversationParticipant.objects.create(conversation=conv,user=req.user,role="owner")
         for mid in member_ids:
-            member_user = User.objects.get(id=mid)
-            ConversationParticipant.objects.create(conversation=conv, user=member_user, role="member")
+            member_user=User.objects.get(id=mid)
+            ConversationParticipant.objects.create(conversation=conv,user=member_user,role="member")
 
     if cache_key:
-        cache.set(cache_key, conv.id, GROUP_CREATE_IDEMPOTENCY_TTL)
+        cache.set(cache_key,conv.id,GROUP_CREATE_IDEMPOTENCY_TTL)
 
-    sync_user_ids = list(dict.fromkeys([req.user.id, *member_ids]))
+    sync_user_ids=list(dict.fromkeys([req.user.id,*member_ids]))
     broadcast_group_sync(
         sync_user_ids,
         {
@@ -322,36 +324,36 @@ def group_manage(req: HttpRequest):
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def group_avatar(req: HttpRequest, group_id: int):
+def group_avatar(req: HttpRequest,group_id: int):
     """群主单独上传群头像（与建群请求分离以降低创建延时）。"""
-    if req.method != "PUT":
+    if req.method !="PUT":
         return BAD_METHOD
 
     try:
-        conv = Conversation.objects.get(id=group_id, is_group=True)
+        conv=Conversation.objects.get(id=group_id,is_group=True)
     except Conversation.DoesNotExist:
-        return request_failed(404, "Group not found", status_code=404)
+        return request_failed(404,"Group not found",status_code=404)
 
     try:
-        part = ConversationParticipant.objects.get(conversation=conv, user=req.user)
+        part=ConversationParticipant.objects.get(conversation=conv,user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "not allowed", status_code=403)
+        return request_failed(403,"not allowed",status_code=403)
 
-    if part.role != "owner":
-        return request_failed(403, "只有群主可以设置群头像", status_code=403)
+    if part.role !="owner":
+        return request_failed(403,"只有群主可以设置群头像",status_code=403)
 
-    body = req.json_data
-    avatar_raw = body.get("avatar")
-    if not isinstance(avatar_raw, str) or not avatar_raw.strip():
-        return request_failed(400, "avatar is required", status_code=400)
+    body=req.json_data
+    avatar_raw=body.get("avatar")
+    if not isinstance(avatar_raw,str) or not avatar_raw.strip():
+        return request_failed(400,"avatar is required",status_code=400)
     if len(avatar_raw) > MAX_GROUP_AVATAR_LEN:
-        return request_failed(400, "Avatar data too large", status_code=400)
+        return request_failed(400,"Avatar data too large",status_code=400)
 
-    conv.avatar = avatar_raw
+    conv.avatar=avatar_raw
     conv.save(update_fields=["avatar"])
 
-    member_ids = list(
-        ConversationParticipant.objects.filter(conversation=conv).values_list("user_id", flat=True)
+    member_ids=list(
+        ConversationParticipant.objects.filter(conversation=conv).values_list("user_id",flat=True)
     )
     broadcast_group_sync(
         member_ids,
@@ -367,7 +369,7 @@ def group_avatar(req: HttpRequest, group_id: int):
         {
             "code": 0,
             "info": "Succeed",
-            "data": {"conversation_id": conv.id, "avatar": conv.avatar or ""},
+            "data": {"conversation_id": conv.id,"avatar": conv.avatar or ""},
         },
         status=200,
     )
@@ -376,24 +378,33 @@ def group_avatar(req: HttpRequest, group_id: int):
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def group_detail(req: HttpRequest, group_id: int):
-    if req.method != "GET":
+def group_detail(req: HttpRequest,group_id: int):
+    if req.method !="GET":
         return BAD_METHOD
 
     try:
-        conv = Conversation.objects.get(id=group_id, is_group=True)
+        conv=Conversation.objects.get(id=group_id,is_group=True)
         # 验证用户是否是成员
-        ConversationParticipant.objects.get(conversation=conv, user=req.user)
-    except (Conversation.DoesNotExist, ConversationParticipant.DoesNotExist):
-        return request_failed(404, "Group not found or permission denied", status_code=404)  
+        ConversationParticipant.objects.get(conversation=conv,user=req.user)
+    except (Conversation.DoesNotExist,ConversationParticipant.DoesNotExist):
+        return request_failed(404,"Group not found or permission denied",status_code=404)  
 
-    members = ConversationParticipant.objects.filter(conversation=conv).select_related('user')
-    announcements = GroupAnnouncement.objects.filter(conversation=conv).order_by('-created_at')
+    members=ConversationParticipant.objects.filter(conversation=conv).select_related('user')
+    announcements=GroupAnnouncement.objects.filter(conversation=conv).order_by('-created_at')
 
-    data = {
+    data={
         "group_name": conv.name,
-        "avatar": getattr(conv, "avatar", "") or "",
-        "members": [{"user_id": m.user.id, "username": m.user.username, "role": m.role} for m in members],
+        "avatar": getattr(conv,"avatar","") or "",
+        "members": [
+            {
+                "user_id": m.user.id,
+                "username": m.user.username,
+                "role": m.role,
+                "muted_until": m.muted_until.isoformat() if m.muted_until else None,
+                "is_muted": (m.muted_until is not None and m.muted_until > timezone.now())
+            }
+            for m in members
+        ],
         "announcements": [
             {
                 "author_username": a.author.username if a.author else "Unknown",
@@ -409,69 +420,69 @@ def group_detail(req: HttpRequest, group_id: int):
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def group_members(req: HttpRequest, group_id: int):
+def group_members(req: HttpRequest,group_id: int):
     # 权限检查
     try:
-        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+        user_part=ConversationParticipant.objects.get(conversation_id=group_id,user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "You are not in this group.", status_code=403)  
+        return request_failed(403,"You are not in this group.",status_code=403)  
 
-    if req.method == "POST": # 邀请
-        body = json.loads(req.body.decode("utf-8"))
-        user_ids = require(body, "user_ids", "list")
-        invitations = []
+    if req.method=="POST": # 邀请
+        body=json.loads(req.body.decode("utf-8"))
+        user_ids=require(body,"user_ids","list")
+        invitations=[]
         for uid in user_ids:
             try:
-                invitee = User.objects.get(id=uid)
+                invitee=User.objects.get(id=uid)
                 # 检查是否已是成员
-                if ConversationParticipant.objects.filter(conversation_id=group_id, user=invitee).exists():
+                if ConversationParticipant.objects.filter(conversation_id=group_id,user=invitee).exists():
                     continue
                 # 检查是否已有待处理邀请
-                inv, created = GroupInvitation.objects.get_or_create(
+                inv,created=GroupInvitation.objects.get_or_create(
                     group_id=group_id,
                     invitee=invitee,
-                    defaults={'inviter': req.user, 'status': 'pending'}
+                    defaults={'inviter': req.user,'status': 'pending'}
                 )
                 if created:
                     invitations.append(invitee.username)
             except User.DoesNotExist:
                 continue
-        return request_success(info=f"Invitation sent to: {', '.join(invitations)}")
+        return request_success(info=f"Invitation sent to: {','.join(invitations)}")
 
-    if user_part.role not in ['owner', 'admin']:
-        return request_failed(3, "Permission denied", status_code=403)  
+    if user_part.role not in ['owner','admin']:
+        return request_failed(3,"Permission denied",status_code=403)  
 
-    body = json.loads(req.body.decode("utf-8"))
-    target_user_id = require(body, "user_id", "int")
+    body=json.loads(req.body.decode("utf-8"))
+    target_user_id=require(body,"user_id","int")
 
-    if req.method == "DELETE": # 移除
+    if req.method=="DELETE": # 移除
         try:
-            part_to_delete = ConversationParticipant.objects.get(conversation_id=group_id, user_id=target_user_id)
-            if user_part.role == 'admin' and part_to_delete.role != 'member':
-                return request_failed(3, "Admin can only remove members.", status_code=403)  
+            part_to_delete=ConversationParticipant.objects.get(conversation_id=group_id,user_id=target_user_id)
+            if user_part.role=='admin' and part_to_delete.role !='member':
+                return request_failed(3,"Admin can only remove members.",status_code=403)  
             part_to_delete.delete()
             return request_success(info="Member removed")
         except ConversationParticipant.DoesNotExist:
-            return request_failed(404, "Member not found", status_code=404)  
+            return request_failed(404,"Member not found",status_code=404)  
 
-    if req.method == "PUT": # 权限变更
-        if user_part.role != 'owner':
-            return request_failed(3, "Only owner can change roles.", status_code=403)  
+    if req.method=="PUT": # 权限变更
+        if user_part.role !='owner':
+            return request_failed(3,"Only owner can change roles.",status_code=403)  
         
-        new_role = require(body, "role", "string")
-        if new_role not in ['admin', 'member', 'owner']:
-            return request_failed(-2, "Invalid role", status_code=400)  
+        new_role=require(body,"role","string")
+        if new_role not in ['admin','member','owner']:
+            return request_failed(-2,"Invalid role",status_code=400)  
 
         try:
-            part_to_update = ConversationParticipant.objects.get(conversation_id=group_id, user_id=target_user_id)
-            if new_role == 'owner':
-                user_part.role = 'member'
+            part_to_update=ConversationParticipant.objects.get(conversation_id=group_id,user_id=target_user_id)
+            if new_role=='owner':
+                user_part.role='member'
                 user_part.save()
-            part_to_update.role = new_role
+            part_to_update.role=new_role
             part_to_update.save()
             return request_success(info="Role updated")
         except ConversationParticipant.DoesNotExist:
-            return request_failed(404, "Member not found", status_code=404)  
+            return request_failed(404,"Member not found",status_code=404)  
 
     return BAD_METHOD
 
@@ -479,85 +490,173 @@ def group_members(req: HttpRequest, group_id: int):
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def group_quit(req: HttpRequest, group_id: int):
-    if req.method != "DELETE":
+def group_quit(req: HttpRequest,group_id: int):
+    if req.method !="DELETE":
         return BAD_METHOD
     
     try:
-        part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+        part=ConversationParticipant.objects.get(conversation_id=group_id,user=req.user)
         # 如果是群主退出，需要先转让群主
-        if part.role == 'owner' and ConversationParticipant.objects.filter(conversation_id=group_id).count() > 1:
-            return request_failed(400, "Owner must transfer ownership before leaving.", status_code=400)  
+        if part.role=='owner' and ConversationParticipant.objects.filter(conversation_id=group_id).count() > 1:
+            return request_failed(400,"Owner must transfer ownership before leaving.",status_code=400)  
         part.delete()
         return HttpResponse(status=204)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(404, "You are not in this group.", status_code=404)  
+        return request_failed(404,"You are not in this group.",status_code=404)  
 
 
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def group_announcements(req: HttpRequest, group_id: int):
-    if req.method != "POST":
+def group_announcements(req: HttpRequest,group_id: int):
+    if req.method !="POST":
         return BAD_METHOD
 
     try:
-        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
-        if user_part.role not in ['owner', 'admin']:
-            return request_failed(3, "Permission denied", status_code=403)  
+        user_part=ConversationParticipant.objects.get(conversation_id=group_id,user=req.user)
+        if user_part.role not in ['owner','admin']:
+            return request_failed(3,"Permission denied",status_code=403)  
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "You are not in this group.", status_code=403)  
+        return request_failed(403,"You are not in this group.",status_code=403)  
 
-    body = json.loads(req.body.decode("utf-8"))
-    content = require(body, "content", "string")
+    body=json.loads(req.body.decode("utf-8"))
+    content=require(body,"content","string")
 
     GroupAnnouncement.objects.create(
         conversation_id=group_id,
         author=req.user,
         content=content
     )
-    return JsonResponse({"code": 0, "info": "Announcement published"}, status=201)
+    return JsonResponse({"code": 0,"info": "Announcement published"},status=201)
 
 
 # 审核群邀请
 @csrf_exempt
 @CheckRequire
 @jwt_required
-def process_invitation(req: HttpRequest, group_id: int, invitation_id: int):
+def process_invitation(req: HttpRequest,group_id: int,invitation_id: int):
     """审核群邀请（接受/拒绝）"""
-    if req.method not in ['PUT', 'PATCH']:
+    if req.method not in ['PUT','PATCH']:
         return BAD_METHOD
 
     # 检查操作者是否是群管理员/群主
     try:
-        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+        user_part=ConversationParticipant.objects.get(conversation_id=group_id,user=req.user)
     except ConversationParticipant.DoesNotExist:
-        return request_failed(403, "You are not in this group.", status_code=403)
+        return request_failed(403,"You are not in this group.",status_code=403)
 
-    if user_part.role not in ('owner', 'admin'):
-        return request_failed(3, "Permission denied", status_code=403)
+    if user_part.role not in ('owner','admin'):
+        return request_failed(3,"Permission denied",status_code=403)
 
-    body = json.loads(req.body.decode("utf-8"))
-    action = require(body, "action", "string")  # 'accept' or 'reject'
+    body=json.loads(req.body.decode("utf-8"))
+    action=require(body,"action","string")  # 'accept' or 'reject'
 
     try:
-        invitation = GroupInvitation.objects.select_for_update().get(
+        invitation=GroupInvitation.objects.select_for_update().get(
             id=invitation_id,
             group_id=group_id,
             status='pending'
         )
     except GroupInvitation.DoesNotExist:
-        return request_failed(404, "Invitation not found or already processed.", status_code=404)
+        return request_failed(404,"Invitation not found or already processed.",status_code=404)
 
-    if action == 'accept':
-        invitation.status = 'accepted'
+    if action=='accept':
+        invitation.status='accepted'
         invitation.save()
         # 将被邀请者加入群
-        ConversationParticipant.objects.get_or_create(conversation_id=group_id, user=invitation.invitee, defaults={'role': 'member'})
-        return request_success(info="Invitation accepted, user joined group.")
-    elif action == 'reject':
-        invitation.status = 'rejected'
+        ConversationParticipant.objects.get_or_create(conversation_id=group_id,user=invitation.invitee,defaults={'role': 'member'})
+        return request_success(info="Invitation accepted,user joined group.")
+    elif action=='reject':
+        invitation.status='rejected'
         invitation.save()
         return request_success(info="Invitation rejected.")
     else:
-        return request_failed(-2, "Invalid action, must be 'accept' or 'reject'.", status_code=400)
+        return request_failed(-2,"Invalid action,must be 'accept' or 'reject'.",status_code=400)
+
+
+# 成员禁言与解禁
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def group_mute_member(req: HttpRequest,group_id: int,user_id: int):
+    """
+    禁言 / 解除禁言成员
+    PATCH /api/groups/<id>/members/<user_id>/mute/
+    """
+    if req.method !="PATCH":
+        return BAD_METHOD
+
+    # 群存在性检查
+    try:
+        conv=Conversation.objects.get(id=group_id,is_group=True)
+    except Conversation.DoesNotExist:
+        return request_failed(404,"Group not found",status_code=404)
+
+    # 操作者身份
+    try:
+        operator=ConversationParticipant.objects.get(conversation=conv,user=req.user)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403,"You are not in this group.",status_code=403)
+
+    # 目标成员身份
+    try:
+        target=ConversationParticipant.objects.get(conversation=conv,user_id=user_id)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(404,"Member not found",status_code=404)
+
+    # 权限：仅群主/管理员可操作
+    if operator.role not in ['owner','admin']:
+        return request_failed(3,"Permission denied",status_code=403)
+
+    # admin 只能禁言 member，不可禁言 admin/owner
+    if operator.role=='admin' and target.role !='member':
+        return request_failed(3,"Admin can only mute members.",status_code=403)
+
+    # 不可禁言自己（业务规则，可调整）
+    if target.user_id==req.user.id:
+        return request_failed(400,"Cannot mute yourself.",status_code=400)
+
+    body=req.json_data
+    muted_until=body.get("muted_until")  # ISO 字符串 or None
+
+    # 解除禁言
+    if muted_until is None:
+        target.muted_until=None
+        target.save(update_fields=["muted_until"])
+        _broadcast_mute_update(conv.id,user_id,target.muted_until)
+        return request_success(info="Unmuted successfully")
+
+    # 设置禁言：解析时间
+    try:
+        dt=parse_datetime(muted_until)
+        if dt is None:
+            raise ValueError
+    except Exception:
+        return request_failed(400,"Invalid datetime format",status_code=400)
+
+    # 禁言截止时间必须在未来
+    if dt <=timezone.now():
+        return request_failed(400,"muted_until must be in the future",status_code=400)
+
+    target.muted_until=dt
+    target.save(update_fields=["muted_until"])
+    _broadcast_mute_update(conv.id,user_id,target.muted_until)
+
+    return request_success(info="Muted successfully")
+
+
+def _broadcast_mute_update(conv_id: int,user_id: int,muted_until):
+    """向群内所有成员广播禁言状态变更"""
+    member_ids=list(
+        ConversationParticipant.objects.filter(conversation_id=conv_id)
+        .values_list("user_id",flat=True)
+    )
+    broadcast_group_sync(
+        member_ids,
+        {
+            "action": "mute_updated",
+            "conversation_id": conv_id,
+            "user_id": user_id,
+            "muted_until": muted_until.isoformat() if muted_until else None,
+        },
+    )
