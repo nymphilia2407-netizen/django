@@ -96,7 +96,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "sender": {
                         "user_id": self.user.id,
                         "username": self.user.username,
-                        "avatar": str(self.user.avatar) if hasattr(self.user, 'avatar') and self.user.avatar else ""
+                        "avatar": getattr(self.user, "avatar", None) or "",
                     },
                     "content": message.content,
                     "timestamp": message.timestamp.isoformat(),

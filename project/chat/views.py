@@ -159,8 +159,8 @@ def conversation_messages(req: HttpRequest, conv_id: int):
         if sender_id:
             messages_qs = messages_qs.filter(sender_id=int(sender_id))
 
-        # 预加载回复消息的发送者，避免 N+1 查询
-        messages_qs = messages_qs.select_related('reply_to__sender')
+        # 预加载发送者与回复消息的发送者，避免 N+1 查询
+        messages_qs = messages_qs.select_related('sender', 'reply_to__sender')
 
         # 按时间倒序（最新的在前）
         messages_qs = messages_qs.order_by('-timestamp')
@@ -187,7 +187,13 @@ def conversation_messages(req: HttpRequest, conv_id: int):
             messages_data = [
                 {
                     "message_id": msg.id,
-                    "sender": {"user_id": msg.sender.id, "username": msg.sender.username} if msg.sender else None,
+                    "sender": {
+                        "user_id": msg.sender.id,
+                        "username": msg.sender.username,
+                        "avatar": getattr(msg.sender, "avatar", "") or "",
+                    }
+                    if msg.sender
+                    else None,
                     "content": msg.content,
                     "timestamp": msg.timestamp.isoformat(),
                     "reply_to": {
