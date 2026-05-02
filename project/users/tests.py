@@ -8,11 +8,11 @@ class UserAuthAPITestCase(TestCase):
         """初始化测试环境"""
         self.client = Client()
         # 所有 URL 末尾加上斜杠，以匹配路由定义
-        self.register_url = '/api/auth/register'
-        self.login_url = '/api/auth/login'
-        self.logout_url = '/api/auth/logout'
-        self.profile_url = '/api/users/me'
-        self.search_url = '/api/users/search'
+        self.register_url = '/api/auth/register/'
+        self.login_url = '/api/auth/login/'
+        self.logout_url = '/api/auth/logout/'
+        self.profile_url = '/api/users/me/'
+        self.search_url = '/api/users/search/'
 
         # 创建一个测试用户
         self.user_data = {

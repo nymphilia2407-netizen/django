@@ -37,7 +37,7 @@ class FriendsAPITestCase(TestCase):
     def _get_jwt_token(self, email, password):
         """辅助函数：登录并返回 JWT token"""
         response = self.client.post(
-            '/api/auth/login',
+            '/api/auth/login/',
             data=json.dumps({'email': email, 'password': password}),
             content_type='application/json'
         )
@@ -51,7 +51,7 @@ class FriendsAPITestCase(TestCase):
     # ==================== 获取好友列表 ====================
     def test_get_friend_list_empty(self):
         """好友列表为空时返回空数组"""
-        response = self.client.get('/api/friends', **self._auth_header(self.jwt_token1))
+        response = self.client.get('/api/friends/', **self._auth_header(self.jwt_token1))
         print(f"EMPTY FRIEND LIST: {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -63,7 +63,7 @@ class FriendsAPITestCase(TestCase):
         # 建立双向好友关系
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted',
                                   from_user_group='同学', to_user_group='默认分组')
-        response = self.client.get('/api/friends', **self._auth_header(self.jwt_token1))
+        response = self.client.get('/api/friends/', **self._auth_header(self.jwt_token1))
         print(f"FRIEND LIST: {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
         friends = response.json()['data']
@@ -75,7 +75,7 @@ class FriendsAPITestCase(TestCase):
         self.assertEqual(friend['group_name'], '同学')  # user1 视角的分组
 
         # 检查另一方看到的列表
-        response2 = self.client.get('/api/friends', **self._auth_header(self.jwt_token2))
+        response2 = self.client.get('/api/friends/', **self._auth_header(self.jwt_token2))
         print(f"FRIEND LIST (user2): {response2.status_code} {response2.content}")
         friend2 = response2.json()['data'][0]
         self.assertEqual(friend2['group_name'], '默认分组')  # user2 的分组
@@ -84,7 +84,7 @@ class FriendsAPITestCase(TestCase):
     def test_send_friend_request_success(self):
         """发送好友请求成功，返回 202"""
         response = self.client.post(
-            '/api/friends/requests',
+            '/api/friends/requests/',
             data=json.dumps({'target_user_id': self.user2.id}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -97,7 +97,7 @@ class FriendsAPITestCase(TestCase):
     def test_send_request_to_self(self):
         """不能向自己发送好友请求，返回 400"""
         response = self.client.post(
-            '/api/friends/requests',
+            '/api/friends/requests/',
             data=json.dumps({'target_user_id': self.user1.id}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -108,12 +108,12 @@ class FriendsAPITestCase(TestCase):
     def test_send_duplicate_request(self):
         """重复发送好友请求返回 400，提示请求已存在"""
         # 第一次发送
-        self.client.post('/api/friends/requests',
+        self.client.post('/api/friends/requests/',
                          data=json.dumps({'target_user_id': self.user2.id}),
                          content_type='application/json',
                          **self._auth_header(self.jwt_token1))
         # 第二次发送
-        response = self.client.post('/api/friends/requests',
+        response = self.client.post('/api/friends/requests/',
                                     data=json.dumps({'target_user_id': self.user2.id}),
                                     content_type='application/json',
                                     **self._auth_header(self.jwt_token1))
@@ -124,7 +124,7 @@ class FriendsAPITestCase(TestCase):
     def test_send_request_already_friends(self):
         """已经是好友再发送请求返回 400"""
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
-        response = self.client.post('/api/friends/requests',
+        response = self.client.post('/api/friends/requests/',
                                     data=json.dumps({'target_user_id': self.user2.id}),
                                     content_type='application/json',
                                     **self._auth_header(self.jwt_token1))
@@ -136,7 +136,7 @@ class FriendsAPITestCase(TestCase):
         """被拒绝后可以再次发送请求（状态变回 pending）"""
         # 建立一条 rejected 记录
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='rejected')
-        response = self.client.post('/api/friends/requests',
+        response = self.client.post('/api/friends/requests/',
                                     data=json.dumps({'target_user_id': self.user2.id}),
                                     content_type='application/json',
                                     **self._auth_header(self.jwt_token1))
@@ -149,7 +149,7 @@ class FriendsAPITestCase(TestCase):
     def test_get_received_requests(self):
         """获取待处理的好友请求，返回正确格式"""
         Friendship.objects.create(from_user=self.user2, to_user=self.user1, status='pending')
-        response = self.client.get('/api/friends/requests', **self._auth_header(self.jwt_token1))
+        response = self.client.get('/api/friends/requests/', **self._auth_header(self.jwt_token1))
         print(f"GET RECEIVED REQUESTS: {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
         data = response.json()['data']
@@ -163,7 +163,7 @@ class FriendsAPITestCase(TestCase):
 
     def test_get_received_requests_empty(self):
         """无请求时返回空列表"""
-        response = self.client.get('/api/friends/requests', **self._auth_header(self.jwt_token1))
+        response = self.client.get('/api/friends/requests/', **self._auth_header(self.jwt_token1))
         print(f"GET RECEIVED REQUESTS (empty): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['data'], [])
@@ -173,7 +173,7 @@ class FriendsAPITestCase(TestCase):
         """接受请求后成为好友，自动创建私聊会话"""
         friendship = Friendship.objects.create(from_user=self.user2, to_user=self.user1, status='pending')
         response = self.client.post(
-            f'/api/friends/requests/{friendship.id}/accept',
+            f'/api/friends/requests/{friendship.id}/accept/',
             data=json.dumps({}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)  # user1 是接收者
@@ -191,7 +191,7 @@ class FriendsAPITestCase(TestCase):
         """接受已接受的好友请求返回错误"""
         friendship = Friendship.objects.create(from_user=self.user2, to_user=self.user1, status='accepted')
         response = self.client.post(
-            f'/api/friends/requests/{friendship.id}/accept',
+            f'/api/friends/requests/{friendship.id}/accept/',
             data=json.dumps({}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -203,7 +203,7 @@ class FriendsAPITestCase(TestCase):
     def test_accept_nonexistent_request(self):
         """接受不存在的请求返回 400"""
         response = self.client.post(
-            '/api/friends/requests/9999/accept',
+            '/api/friends/requests/9999/accept/',
             data=json.dumps({}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -216,7 +216,7 @@ class FriendsAPITestCase(TestCase):
         """非接收者尝试接受请求返回错误"""
         friendship = Friendship.objects.create(from_user=self.user2, to_user=self.user1, status='pending')
         response = self.client.post(
-            f'/api/friends/requests/{friendship.id}/accept',
+            f'/api/friends/requests/{friendship.id}/accept/',
             data=json.dumps({}),
             content_type='application/json',
             **self._auth_header(self.jwt_token3)  # user3 不是接收者
@@ -230,7 +230,7 @@ class FriendsAPITestCase(TestCase):
         """拒绝请求正常"""
         friendship = Friendship.objects.create(from_user=self.user2, to_user=self.user1, status='pending')
         response = self.client.post(
-            f'/api/friends/requests/{friendship.id}/reject',
+            f'/api/friends/requests/{friendship.id}/reject/',
             data=json.dumps({}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -244,7 +244,7 @@ class FriendsAPITestCase(TestCase):
     def test_reject_nonexistent_request(self):
         """拒绝不存在的请求返回 400"""
         response = self.client.post(
-            '/api/friends/requests/9999/reject',
+            '/api/friends/requests/9999/reject/',
             data=json.dumps({}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -260,7 +260,7 @@ class FriendsAPITestCase(TestCase):
                                   from_user_group='默认分组')
         new_group = "家人"
         response = self.client.put(
-            f'/api/friends/{self.user2.id}/group',
+            f'/api/friends/{self.user2.id}/group/',
             data=json.dumps({'group_name': new_group}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -274,7 +274,7 @@ class FriendsAPITestCase(TestCase):
     def test_change_group_nonexistent_friend(self):
         """修改不存在好友的分组返回 400"""
         response = self.client.put(
-            f'/api/friends/{self.user2.id}/group',
+            f'/api/friends/{self.user2.id}/group/',
             data=json.dumps({'group_name': '同学'}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
@@ -287,7 +287,7 @@ class FriendsAPITestCase(TestCase):
     def test_delete_friend_success(self):
         """删除好友成功，返回 204"""
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
-        response = self.client.delete(f'/api/friends/{self.user2.id}',
+        response = self.client.delete(f'/api/friends/{self.user2.id}/',
                                       **self._auth_header(self.jwt_token1))
         print(f"DELETE FRIEND: {response.status_code}")
         self.assertEqual(response.status_code, 204)
@@ -295,7 +295,7 @@ class FriendsAPITestCase(TestCase):
 
     def test_delete_nonexistent_friend(self):
         """删除不是好友的用户返回 400"""
-        response = self.client.delete(f'/api/friends/{self.user2.id}',
+        response = self.client.delete(f'/api/friends/{self.user2.id}/',
                                       **self._auth_header(self.jwt_token1))
         print(f"DELETE NON-FRIEND: {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 400)
@@ -305,13 +305,13 @@ class FriendsAPITestCase(TestCase):
     def test_unauthenticated_access(self):
         """未认证用户访问受保护的端点返回 401"""
         urls = [
-            ('GET', '/api/friends'),
-            ('POST', '/api/friends/requests'),
-            ('GET', '/api/friends/requests'),
-            ('POST', '/api/friends/requests/1/accept'),
-            ('POST', '/api/friends/requests/1/reject'),
-            ('PUT', '/api/friends/1/group'),
-            ('DELETE', '/api/friends/1'),
+            ('GET', '/api/friends/'),
+            ('POST', '/api/friends/requests/'),
+            ('GET', '/api/friends/requests/'),
+            ('POST', '/api/friends/requests/1/accept/'),
+            ('POST', '/api/friends/requests/1/reject/'),
+            ('PUT', '/api/friends/1/group/'),
+            ('DELETE', '/api/friends/1/'),
         ]
         for method, url in urls:
             if method == 'GET':
@@ -330,11 +330,11 @@ class FriendsAPITestCase(TestCase):
         """好友关系是双向的，双方都能看到对方"""
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
         # user1 看到 user2
-        resp1 = self.client.get('/api/friends', **self._auth_header(self.jwt_token1))
+        resp1 = self.client.get('/api/friends/', **self._auth_header(self.jwt_token1))
         print(f"USER1 LIST: {resp1.status_code} {resp1.content}")
         self.assertEqual(len(resp1.json()['data']), 1)
         # user2 看到 user1
-        resp2 = self.client.get('/api/friends', **self._auth_header(self.jwt_token2))
+        resp2 = self.client.get('/api/friends/', **self._auth_header(self.jwt_token2))
         print(f"USER2 LIST: {resp2.status_code} {resp2.content}")
         self.assertEqual(len(resp2.json()['data']), 1)
         self.assertEqual(resp2.json()['data'][0]['user_id'], self.user1.id)
@@ -343,7 +343,7 @@ class FriendsAPITestCase(TestCase):
     def test_private_chat_creation_on_accept(self):
         """接受好友请求时自动创建私聊会话，且创建后再次接受不会重复创建"""
         friendship = Friendship.objects.create(from_user=self.user2, to_user=self.user1, status='pending')
-        self.client.post(f'/api/friends/requests/{friendship.id}/accept', data=json.dumps({}),
+        self.client.post(f'/api/friends/requests/{friendship.id}/accept/', data=json.dumps({}),
                          content_type='application/json', **self._auth_header(self.jwt_token1))
         # 再次接受同一个（如果状态已变，会失败，但这里仅验证会话只有一个）
         self.assertEqual(

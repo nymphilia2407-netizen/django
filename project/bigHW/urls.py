@@ -16,7 +16,6 @@ urlpatterns = [
     path('api/auth/', include(urlpatterns_auth)),
     path('api/users/', include(urlpatterns_users)),
     path('api/friends/', include('friends.urls')),
-    path('api/friends', include('friends.urls')),
     path('api/conversations/', include(urlpatterns_conversations)),
     path('api/groups/', include(urlpatterns_groups)),
 ]

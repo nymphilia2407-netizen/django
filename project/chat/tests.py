@@ -61,7 +61,7 @@ class ChatAPITestCase(TestCase):
 
     def _get_jwt_token(self, email, password):
         """登录并返回 JWT token，打印登录信息"""
-        response = self.client.post('/api/auth/login',
+        response = self.client.post('/api/auth/login/',
                                     data=json.dumps({'email': email, 'password': password}),
                                     content_type='application/json')
         print(f"LOGIN: {response.status_code} {response.content}")
@@ -111,7 +111,7 @@ class ChatAPITestCase(TestCase):
     # ======================= 会话设置 =======================
     def test_update_conversation_settings(self):
         """置顶和免打扰设置"""
-        response = self.client.put(f'/api/conversations/{self.private_conv.id}/settings',
+        response = self.client.put(f'/api/conversations/{self.private_conv.id}/settings/',
                                    data=json.dumps({'is_pinned': True, 'is_muted': True}),
                                    content_type='application/json',
                                    **self._auth_header(self.token1))
@@ -124,7 +124,7 @@ class ChatAPITestCase(TestCase):
     # ======================= 历史消息（分页/筛选） =======================
     def test_get_messages_basic(self):
         """获取历史消息，验证 reply_to 对象结构和分页信息"""
-        response = self.client.get(f'/api/conversations/{self.private_conv.id}/messages',
+        response = self.client.get(f'/api/conversations/{self.private_conv.id}/messages/',
                                    **self._auth_header(self.token1))
         print(f"GET MESSAGES (basic): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
@@ -147,7 +147,7 @@ class ChatAPITestCase(TestCase):
     def test_get_messages_with_filters(self):
         """测试分页参数和发送者筛选"""
         response = self.client.get(
-            f'/api/conversations/{self.private_conv.id}/messages?sender_id={self.user1.id}&page=1&page_size=1',
+            f'/api/conversations/{self.private_conv.id}/messages/?sender_id={self.user1.id}&page=1&page_size=1',
             **self._auth_header(self.token1))
         print(f"GET MESSAGES (filtered): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
@@ -162,7 +162,7 @@ class ChatAPITestCase(TestCase):
     def test_get_messages_pagination(self):
         """测试分页的第二页应为空"""
         response = self.client.get(
-            f'/api/conversations/{self.private_conv.id}/messages?page=2&page_size=10',
+            f'/api/conversations/{self.private_conv.id}/messages/?page=2&page_size=10',
             **self._auth_header(self.token1))
         print(f"GET MESSAGES (page 2): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
@@ -172,7 +172,7 @@ class ChatAPITestCase(TestCase):
 
     def test_delete_messages(self):
         """删除聊天记录应返回 204"""
-        response = self.client.delete(f'/api/conversations/{self.private_conv.id}/messages',
+        response = self.client.delete(f'/api/conversations/{self.private_conv.id}/messages/',
                                       **self._auth_header(self.token1))
         print(f"DELETE MESSAGES: {response.status_code}")
         self.assertEqual(response.status_code, 204)
@@ -219,7 +219,7 @@ class ChatAPITestCase(TestCase):
 
         avatar_data = 'data:image/png;base64,BBB'
         r2 = self.client.put(
-            f'/api/groups/{conv_id}/avatar',
+            f'/api/groups/{conv_id}/avatar/',
             data=json.dumps({'avatar': avatar_data}),
             content_type='application/json',
             **self._auth_header(self.token1),
@@ -244,7 +244,7 @@ class ChatAPITestCase(TestCase):
         self.assertEqual(response.status_code, 201)
         conv_id = response.json()['data']['conversation_id']
         r2 = self.client.put(
-            f'/api/groups/{conv_id}/avatar',
+            f'/api/groups/{conv_id}/avatar/',
             data=json.dumps({'avatar': 'data:image/png;base64,XX'}),
             content_type='application/json',
             **self._auth_header(self.token2),
@@ -284,7 +284,7 @@ class ChatAPITestCase(TestCase):
         ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
         GroupAnnouncement.objects.create(conversation=group, author=self.user1, content='Welcome')
 
-        response = self.client.get(f'/api/groups/{group.id}', **self._auth_header(self.token1))
+        response = self.client.get(f'/api/groups/{group.id}/', **self._auth_header(self.token1))
         print(f"GET GROUP DETAIL: {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
         data = response.json()['data']
@@ -302,7 +302,7 @@ class ChatAPITestCase(TestCase):
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
 
         # 邀请
-        response = self.client.post(f'/api/groups/{group.id}/members',
+        response = self.client.post(f'/api/groups/{group.id}/members/',
                                     data=json.dumps({'user_ids': [self.user2.id]}),
                                     content_type='application/json',
                                     **self._auth_header(self.token1))
@@ -313,7 +313,7 @@ class ChatAPITestCase(TestCase):
         print(f"    -> 邀请已生成，invitation_id={inv.id}")
 
         # 接受邀请
-        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}',
+        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
                                    data=json.dumps({'action': 'accept'}),
                                    content_type='application/json',
                                    **self._auth_header(self.token1))
@@ -328,13 +328,13 @@ class ChatAPITestCase(TestCase):
         """群主拒绝邀请"""
         group = Conversation.objects.create(is_group=True, name='Rej')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
-        self.client.post(f'/api/groups/{group.id}/members',
+        self.client.post(f'/api/groups/{group.id}/members/',
                          data=json.dumps({'user_ids': [self.user2.id]}),
                          content_type='application/json',
                          **self._auth_header(self.token1))
         inv = GroupInvitation.objects.get(group=group, invitee=self.user2)
 
-        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}',
+        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
                                    data=json.dumps({'action': 'reject'}),
                                    content_type='application/json',
                                    **self._auth_header(self.token1))
@@ -350,13 +350,13 @@ class ChatAPITestCase(TestCase):
         group = Conversation.objects.create(is_group=True, name='Perm')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='member')
         ConversationParticipant.objects.create(conversation=group, user=self.user2, role='owner')
-        self.client.post(f'/api/groups/{group.id}/members',
+        self.client.post(f'/api/groups/{group.id}/members/',
                          data=json.dumps({'user_ids': [self.user3.id]}),
                          content_type='application/json',
                          **self._auth_header(self.token2))
         inv = GroupInvitation.objects.get(group=group, invitee=self.user3)
 
-        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}',
+        response = self.client.put(f'/api/groups/{group.id}/invitations/{inv.id}/',
                                    data=json.dumps({'action': 'accept'}),
                                    content_type='application/json',
                                    **self._auth_header(self.token1))  # user1 是普通成员
@@ -371,7 +371,7 @@ class ChatAPITestCase(TestCase):
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
         ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
 
-        response = self.client.delete(f'/api/groups/{group.id}/members',
+        response = self.client.delete(f'/api/groups/{group.id}/members/',
                                       data=json.dumps({'user_id': self.user2.id}),
                                       content_type='application/json',
                                       **self._auth_header(self.token1))
@@ -387,7 +387,7 @@ class ChatAPITestCase(TestCase):
         mem = ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
 
         # 提升为 admin
-        response = self.client.put(f'/api/groups/{group.id}/members',
+        response = self.client.put(f'/api/groups/{group.id}/members/',
                                    data=json.dumps({'user_id': self.user2.id, 'role': 'admin'}),
                                    content_type='application/json',
                                    **self._auth_header(self.token1))
@@ -398,7 +398,7 @@ class ChatAPITestCase(TestCase):
         print(f"    -> {mem.user.username} 现在是 admin")
 
         # 转让群主
-        response = self.client.put(f'/api/groups/{group.id}/members',
+        response = self.client.put(f'/api/groups/{group.id}/members/',
                                    data=json.dumps({'user_id': self.user2.id, 'role': 'owner'}),
                                    content_type='application/json',
                                    **self._auth_header(self.token1))
@@ -417,7 +417,7 @@ class ChatAPITestCase(TestCase):
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='member')
         ConversationParticipant.objects.create(conversation=group, user=self.user2, role='owner')
 
-        response = self.client.delete(f'/api/groups/{group.id}/members/me',
+        response = self.client.delete(f'/api/groups/{group.id}/members/me/',
                                       **self._auth_header(self.token1))
         print(f"QUIT GROUP: {response.status_code}")
         self.assertEqual(response.status_code, 204)
@@ -430,7 +430,7 @@ class ChatAPITestCase(TestCase):
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
         ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
 
-        response = self.client.delete(f'/api/groups/{group.id}/members/me',
+        response = self.client.delete(f'/api/groups/{group.id}/members/me/',
                                       **self._auth_header(self.token1))
         print(f"OWNER QUIT (restricted): {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 400)
@@ -442,7 +442,7 @@ class ChatAPITestCase(TestCase):
         group = Conversation.objects.create(is_group=True, name='Ann')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
 
-        response = self.client.post(f'/api/groups/{group.id}/announcements',
+        response = self.client.post(f'/api/groups/{group.id}/announcements/',
                                     data=json.dumps({'content': 'Hello everyone'}),
                                     content_type='application/json',
                                     **self._auth_header(self.token1))
@@ -456,7 +456,7 @@ class ChatAPITestCase(TestCase):
         group = Conversation.objects.create(is_group=True, name='NP')
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='member')
 
-        response = self.client.post(f'/api/groups/{group.id}/announcements',
+        response = self.client.post(f'/api/groups/{group.id}/announcements/',
                                     data=json.dumps({'content': 'Try to post'}),
                                     content_type='application/json',
                                     **self._auth_header(self.token1))
@@ -470,14 +470,14 @@ class ChatAPITestCase(TestCase):
         """未认证访问受保护接口应返回 401 或 405"""
         urls = [
             '/api/conversations/',
-            '/api/conversations/1/settings',
-            '/api/conversations/1/messages',
+            '/api/conversations/1/settings/',
+            '/api/conversations/1/messages/',
             '/api/groups/',
-            '/api/groups/1',
-            '/api/groups/1/avatar',
-            '/api/groups/1/members',
-            '/api/groups/1/members/me',
-            '/api/groups/1/announcements',
+            '/api/groups/1/',
+            '/api/groups/1/avatar/',
+            '/api/groups/1/members/',
+            '/api/groups/1/members/me/',
+            '/api/groups/1/announcements/',
         ]
         for url in urls:
             response = self.client.get(url)
@@ -490,12 +490,12 @@ class ChatAPITestCase(TestCase):
         ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
 
         # 非成员获取详情应 404
-        resp = self.client.get(f'/api/groups/{group.id}', **self._auth_header(self.token2))
+        resp = self.client.get(f'/api/groups/{group.id}/', **self._auth_header(self.token2))
         print(f"NON-MEMBER DETAIL: {resp.status_code} {resp.content}")
         self.assertEqual(resp.status_code, 404)
 
         # 非成员邀请应 403
-        resp = self.client.post(f'/api/groups/{group.id}/members',
+        resp = self.client.post(f'/api/groups/{group.id}/members/',
                                 data=json.dumps({'user_ids': [self.user3.id]}),
                                 content_type='application/json',
                                 **self._auth_header(self.token2))

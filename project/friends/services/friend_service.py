@@ -5,6 +5,7 @@ from django.db.models import Q
 
 from friends.models import Friendship
 from chat.models import Conversation
+from chat.models import ConversationParticipant
 
 User=get_user_model()
 
@@ -69,8 +70,8 @@ class FriendService:
 
         if not room:
             room=Conversation.objects.create(is_group=False)
-            room.participants.create(user=friendship.from_user)
-            room.participants.create(user=friendship.to_user)
+            ConversationParticipant.objects.get_or_create(conversation=room, user=friendship.from_user)
+            ConversationParticipant.objects.get_or_create(conversation=room, user=friendship.to_user)
 
         return friendship
 
