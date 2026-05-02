@@ -72,12 +72,13 @@ def conversation_list(req: HttpRequest):
         conv = part.conversation
         last_message_info = conv.messages.order_by('-timestamp').values('content', 'timestamp').first()
 
-        # 计算未读数
-        unread_count = 0
-        if part.last_read_message_id:
-            unread_count = conv.messages.filter(id__gt=part.last_read_message_id).count()
+        # 未读：仅统计「他人发送」且尚未越过已读游标的消息；自己发的消息不应计入角标
+        lr = part.last_read_message_id
+        base_qs = conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id)
+        if lr is not None:
+            unread_count = base_qs.filter(id__gt=lr).count()
         else:
-            unread_count = conv.messages.count()
+            unread_count = base_qs.count()
 
         conv_data = {
             "conversation_id": conv.id,
