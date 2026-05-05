@@ -121,6 +121,9 @@ POST `/api/friends/requests/`
 }
 ```
 
+获取当前申请（似乎在api文档之前，这个功能已经被实现了）
+GET `/api/friends/requests/`
+
 ---
 
 ## 3.3 同意好友
@@ -404,6 +407,20 @@ ws://host/ws/chat/?token=<JWT>
 }
 ```
 
+---
+
+### 好友请求
+
+```json
+{
+    "type": "friend_request",
+    "data": {
+        "request_id": 42,
+        "from_user_id": 3,
+        "from_username": "bob",
+    }
+}
+```
 ---
 
 ## 6.3 客户端事件
