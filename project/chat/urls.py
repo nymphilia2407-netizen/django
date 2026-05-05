@@ -8,7 +8,7 @@ urlpatterns_conversations = [
 ]
 
 urlpatterns_groups = [
-    path('', views.group_manage),                                # POST /api/groups/
+    path('', views.group_manage),                                # GET, POST /api/groups/
     path('<int:group_id>/avatar/', views.group_avatar),          # PUT /api/groups/<id>/avatar/
     path('<int:group_id>/', views.group_detail),                 # GET /api/groups/<id>/
     path('<int:group_id>/invitations/', views.group_invitations),

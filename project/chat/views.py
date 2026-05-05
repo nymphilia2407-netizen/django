@@ -231,6 +231,17 @@ def conversation_messages(req: HttpRequest,conv_id: int):
 @CheckRequire
 @jwt_required
 def group_manage(req: HttpRequest):
+    # ---------- 获取群聊列表 ----------
+    if req.method=="GET":
+        groups=Conversation.objects.filter(is_group=True,participants__user=req.user).distinct()
+        data=[{
+            "conversation_id": g.id,
+            "group_name": g.name,
+            "avatar": g.avatar or "",
+            "member_count": g.participants.count(),
+        } for g in groups]
+        return request_success(data=data)
+
     if req.method !="POST":
         return BAD_METHOD
 
@@ -562,7 +573,7 @@ def group_quit(req: HttpRequest,group_id: int):
         if part.role=='owner' and ConversationParticipant.objects.filter(conversation_id=group_id).count() > 1:
             return request_failed(400,"Owner must transfer ownership before leaving.",status_code=400)  
         part.delete()
-        return HttpResponse(status=204)
+        return request_success(info="Left group")
     except ConversationParticipant.DoesNotExist:
         return request_failed(404,"You are not in this group.",status_code=404)  
 
