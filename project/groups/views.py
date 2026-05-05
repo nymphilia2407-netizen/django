@@ -1,32 +1,37 @@
 import json
 from functools import wraps
+from typing import List, Tuple, Any
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
+from django.core.cache import cache
 
-from chat.models import ChatRoom
+from chat.models import Conversation, ConversationParticipant
 from friends.services.friend_service import FriendService
 from utils.utils_jwt import check_jwt_token
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 
 User = get_user_model()
 
-# 与 users 头像一致：data URL 长度上限（约对应 4MB 原图 Base64）
 MAX_GROUP_AVATAR_LEN = 6 * 1024 * 1024
+CLIENT_REQUEST_ID_TTL = 120
 
 
+# ---------------- JWT ----------------
 def jwt_required(view_func):
     @wraps(view_func)
     def wrapper(request: HttpRequest, *args, **kwargs):
         auth_header = request.headers.get('Authorization')
 
-        if not auth_header:
-            return request_failed(2, 'Authorization header missing', 401)
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return request_failed(2, 'Invalid Authorization header', 401)
 
-        payload = check_jwt_token(auth_header)
+        token = auth_header.split(' ')[1]
+        payload = check_jwt_token(token)
+
         if payload is None:
             return request_failed(2, 'Invalid or expired JWT', 401)
 
@@ -40,143 +45,191 @@ def jwt_required(view_func):
     return wrapper
 
 
+# ---------------- JSON 解析 ----------------
 def parse_request_json(request: HttpRequest) -> dict:
     if not request.body:
         return {}
 
     try:
         return json.loads(request.body.decode('utf-8'))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {}
+    except Exception:
+        raise ValueError("Invalid JSON")
 
 
-def serialize_group(room: ChatRoom) -> dict:
+# ---------------- 序列化 ----------------
+def serialize_group(conv: Conversation) -> dict:
+    members = list(conv.participants.all())
+
     return {
-        'room_id': room.id,
-        'group_name': room.name or f'群聊 {room.id}',
-        'avatar': room.avatar or '',
-        'owner_id': room.owner_id,
-        'member_count': room.users.count(),
-        'created_at': room.created_at.isoformat(),
+        'conversation_id': conv.id,
+        'group_name': conv.name or f'群聊 {conv.id}',
+        'avatar': conv.avatar or '',
+        'owner_id': next((m.user_id for m in members if m.role == 'owner'), None),
+        'member_count': len(members),
+        'created_at': conv.created_at.isoformat(),
     }
 
 
-def serialize_group_detail(room: ChatRoom, current_user_id: int) -> dict:
-    members = room.users.all().values('id', 'username', 'avatar')
+def serialize_group_detail(conv: Conversation, current_user_id: int) -> dict:
+    from django.utils import timezone
+
+    members = conv.participants.select_related('user')
 
     return {
-        **serialize_group(room),
+        **serialize_group(conv),
         'members': [
             {
-                'user_id': member['id'],
-                'username': member['username'],
-                'avatar': member['avatar'] or '',
-                'is_owner': member['id'] == room.owner_id,
-                'is_self': member['id'] == current_user_id,
+                'user_id': m.user.id,
+                'username': m.user.username,
+                'avatar': getattr(m.user, 'avatar', '') or '',
+                'role': m.role,
+                'is_owner': m.role == 'owner',
+                'is_self': m.user.id == current_user_id,
+                'muted_until': m.muted_until.isoformat() if m.muted_until else None,
+                'is_muted': (m.muted_until is not None and m.muted_until > timezone.now())
             }
-            for member in members
+            for m in members
         ],
         'announcements': [],
     }
 
 
-def validate_member_ids(owner: User, member_ids: list[int]) -> tuple[bool, str, list[User]]:
-    unique_member_ids = list(dict.fromkeys(member_ids))
+# ---------------- 校验 ----------------
+def validate_member_ids(owner: Any, member_ids: List[int]) -> Tuple[bool, str, List[Any]]:
 
-    if len(unique_member_ids) == 0:
+    unique_ids = list(dict.fromkeys(member_ids))
+
+    if len(unique_ids) == 0:
         return False, 'member_ids 至少包含一位好友', []
 
-    members = list(User.objects.filter(id__in=unique_member_ids))
-    if len(members) != len(unique_member_ids):
+    members = list(User.objects.filter(id__in=unique_ids))
+    if len(members) != len(unique_ids):
         return False, 'member_ids 中包含不存在的用户', []
 
-    if any(member.id == owner.id for member in members):
+    if any(u.id == owner.id for u in members):
         return False, 'member_ids 不应包含自己', []
 
-    for member in members:
-        if not FriendService.are_friends(owner, member):
-            return False, f'{member.username} 不是你的好友，不能拉入群聊', []
+    # ✅ 避免 N+1
+    friend_ids = set(FriendService.get_friend_ids(owner))
+
+    for m in members:
+        if m.id not in friend_ids:
+            return False, f'{m.username} 不是你的好友', []
 
     return True, '', members
 
 
+# ---------------- API ----------------
 @csrf_exempt
 @jwt_required
 def groups_view(request: HttpRequest):
+
     if request.method == 'GET':
-        rooms = (
-            ChatRoom.objects
-            .filter(is_group=True, users=request.user)
-            .select_related('owner')
-            .prefetch_related('users')
+        convs = (
+            Conversation.objects
+            .filter(is_group=True, participants__user=request.user)
+            .prefetch_related('participants')
+            .distinct()
             .order_by('-created_at')
         )
-        return request_success(data=[serialize_group(room) for room in rooms])
+
+        return request_success(data=[serialize_group(c) for c in convs])
 
     if request.method != 'POST':
         return BAD_METHOD
 
-    payload = parse_request_json(request)
+    try:
+        payload = parse_request_json(request)
+    except ValueError:
+        return request_failed(-2, "Invalid JSON", 400)
+
     group_name = str(payload.get('group_name', '')).strip()
     member_ids = payload.get('member_ids', [])
 
     if not group_name:
         return request_failed(-2, 'group_name 不能为空', 400)
 
-    if not isinstance(member_ids, list) or not all(isinstance(item, int) for item in member_ids):
+    if not isinstance(member_ids, list) or not all(isinstance(i, int) for i in member_ids):
         return request_failed(-2, 'member_ids 必须是整型数组', 400)
 
-    is_valid, message, members = validate_member_ids(request.user, member_ids)
+    is_valid, msg, members = validate_member_ids(request.user, member_ids)
     if not is_valid:
-        return request_failed(-2, message, 400)
+        return request_failed(-2, msg, 400)
 
-    avatar_raw = payload.get('avatar')
-    if avatar_raw is not None:
-        if not isinstance(avatar_raw, str):
-            return request_failed(-2, 'avatar 须为字符串', 400)
-        if len(avatar_raw) > MAX_GROUP_AVATAR_LEN:
-            return request_failed(-2, 'Avatar data too large', 400)
-        group_avatar = avatar_raw
-    else:
-        group_avatar = ''
+    # -------- 幂等 --------
+    client_request_id = payload.get("client_request_id")
+    cache_key = None
 
+    if client_request_id:
+        cache_key = f"grp_create:{request.user.id}:{client_request_id}"
+        cached = cache.get(cache_key)
+        if cached:
+            conv = Conversation.objects.filter(id=cached, is_group=True).first()
+            if conv:
+                return request_success(data=serialize_group(conv))
+
+    avatar = payload.get('avatar') or ''
+    if avatar and (not isinstance(avatar, str) or len(avatar) > MAX_GROUP_AVATAR_LEN):
+        return request_failed(-2, 'Invalid avatar', 400)
+
+    # -------- 创建 --------
     with transaction.atomic():
-        room = ChatRoom.objects.create(
+        conv = Conversation.objects.create(
             is_group=True,
             name=group_name,
-            avatar=group_avatar,
-            owner=request.user,
+            avatar=avatar,
         )
-        room.users.add(request.user, *members)
 
-    return request_success(data=serialize_group(room))
+        # owner
+        ConversationParticipant.objects.create(
+            conversation=conv,
+            user=request.user,
+            role='owner'
+        )
+
+        # members
+        for u in members:
+            ConversationParticipant.objects.create(
+                conversation=conv,
+                user=u,
+                role='member'
+            )
+
+    if cache_key:
+        cache.set(cache_key, conv.id, CLIENT_REQUEST_ID_TTL)
+
+    return request_success(data=serialize_group(conv))
 
 
 @csrf_exempt
 @jwt_required
-def group_detail(request: HttpRequest, room_id: int):
+def group_detail(request: HttpRequest, group_id: int):
+
     if request.method != 'GET':
         return BAD_METHOD
 
-    room = get_object_or_404(ChatRoom.objects.prefetch_related('users'), id=room_id, is_group=True)
-    if not room.users.filter(id=request.user.id).exists():
+    conv = get_object_or_404(Conversation, id=group_id, is_group=True)
+
+    if not ConversationParticipant.objects.filter(conversation=conv, user=request.user).exists():
         return request_failed(3, 'not allowed', 403)
 
-    return request_success(data=serialize_group_detail(room, request.user.id))
+    return request_success(data=serialize_group_detail(conv, request.user.id))
 
 
 @csrf_exempt
 @jwt_required
-def leave_group(request: HttpRequest, room_id: int):
+def leave_group(request: HttpRequest, group_id: int):
+
     if request.method != 'DELETE':
         return BAD_METHOD
 
-    room = get_object_or_404(ChatRoom, id=room_id, is_group=True)
-    if not room.users.filter(id=request.user.id).exists():
+    try:
+        part = ConversationParticipant.objects.get(conversation_id=group_id, user=request.user)
+    except ConversationParticipant.DoesNotExist:
         return request_failed(3, 'not allowed', 403)
 
-    if room.owner_id == request.user.id:
+    if part.role == 'owner':
         return request_failed(-3, '群主不能直接退群，请先转让群主', 400)
 
-    room.users.remove(request.user)
-    return request_success(data={'room_id': room_id})
+    part.delete()
+    return request_success(data={'conversation_id': group_id})
