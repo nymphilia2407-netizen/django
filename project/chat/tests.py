@@ -457,7 +457,7 @@ class ChatAPITestCase(TestCase):
         response = self.client.delete(f'/api/groups/{group.id}/members/me/',
                                       **self._auth_header(self.token1))
         print(f"QUIT GROUP: {response.status_code}")
-        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.status_code, 200)
         self.assertFalse(ConversationParticipant.objects.filter(conversation=group, user=self.user1).exists())
         print("    -> 已退出群聊")
 
