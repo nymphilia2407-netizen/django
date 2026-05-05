@@ -109,7 +109,7 @@ def validate_member_ids(owner: Any, member_ids: List[int]) -> Tuple[bool, str, L
     if any(u.id == owner.id for u in members):
         return False, 'member_ids 不应包含自己', []
 
-    # ✅ 避免 N+1
+    # 避免 N+1
     friend_ids = set(FriendService.get_friend_ids(owner))
 
     for m in members:
