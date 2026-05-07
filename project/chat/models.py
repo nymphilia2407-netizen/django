@@ -22,6 +22,7 @@ class ConversationParticipant(models.Model):
     is_pinned=models.BooleanField(default=False)
     last_read_message_id=models.BigIntegerField(null=True,blank=True)
     muted_until=models.DateTimeField(null=True,blank=True,verbose_name='禁言截止时间')
+    deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='清空聊天记录时间')
 
     class Meta:
         unique_together=('conversation','user')

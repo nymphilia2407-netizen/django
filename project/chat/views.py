@@ -220,8 +220,15 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         })
     
     elif req.method=="DELETE":
-        # 逻辑删除，实际项目中应添加一个关联表来记录用户删除了哪些消息
-        # 此处为简化实现，直接返回成功
+        try:
+            participant = ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
+        except ConversationParticipant.DoesNotExist:
+            return request_failed(403, "Permission denied", status_code=403)
+
+        from django.utils import timezone
+        participant.deleted_at = timezone.now()
+        participant.save(update_fields=['deleted_at'])
+
         return HttpResponse(status=204)
     
     return BAD_METHOD
@@ -232,14 +239,27 @@ def conversation_messages(req: HttpRequest,conv_id: int):
 @jwt_required
 def group_manage(req: HttpRequest):
     # ---------- 获取群聊列表 ----------
-    if req.method=="GET":
-        groups=Conversation.objects.filter(is_group=True,participants__user=req.user).distinct()
-        data=[{
+    if req.method == "GET":
+        groups = Conversation.objects.filter(is_group=True, participants__user=req.user).distinct()
+
+        # 批量取出这些群对应的群主 user_id
+        owner_map = {
+            cp.conversation_id: cp.user_id
+            for cp in ConversationParticipant.objects.filter(
+                conversation__in=groups,
+                role='owner'
+            )
+        }
+
+        data = [{
             "conversation_id": g.id,
             "group_name": g.name,
             "avatar": g.avatar or "",
+            "owner_id": owner_map.get(g.id),
             "member_count": g.participants.count(),
+            "created_at": g.created_at.isoformat(),
         } for g in groups]
+
         return request_success(data=data)
 
     if req.method !="POST":
