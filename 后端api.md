@@ -228,7 +228,7 @@
                 "user_id": 2,
                 "username": "friend1",
                 "avatar": "...",
-                "group_name": "家人"
+                "tag": "家人"
             }
         ]
     }
@@ -306,7 +306,7 @@
 === "请求体"
 ```json
     {
-        "group_name": "同学"
+        "tag": "同学"
     }
 ```
 
@@ -348,7 +348,8 @@
             "avatar": "https://example.com/avatar.jpg",
             "birthday": "2000-01-01",
             "address": "Some city, Some street",
-            "signature": "Hello world!"
+            "signature": "Hello world!",
+            "tag": "同学"
         }
     }
 ```
