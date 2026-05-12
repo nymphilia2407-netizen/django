@@ -219,7 +219,8 @@ def search_users(req: HttpRequest):
             "user_id": u.id,
             "username": u.username,
             "avatar": getattr(u, "avatar", "") or "",
-            "signature": getattr(u, "signature", "") or ""
+            "email": u.email or "",
+            "signature": getattr(u, "signature", "") or "",
         }
         for u in users
     ]

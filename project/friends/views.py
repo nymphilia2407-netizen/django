@@ -70,6 +70,11 @@ def get_sent_requests(req: HttpRequest):
             "to_user": {
                 "user_id": r.to_user.id,
                 "username": r.to_user.username,
+                "avatar": (r.to_user.avatar or ""),
+                "email": r.to_user.email or "",
+                "birthday": getattr(r.to_user, "birthday", None) or "",
+                "address": getattr(r.to_user, "address", None) or "",
+                "signature": getattr(r.to_user, "signature", None) or "",
             },
             "created_at": r.created_at.isoformat(),
         }
@@ -132,9 +137,13 @@ def get_received_requests(req: HttpRequest):
             "from_user": {
                 "user_id": r.from_user.id,
                 "username": r.from_user.username,
-                "avatar": (r.from_user.avatar or "")
+                "avatar": (r.from_user.avatar or ""),
+                "email": r.from_user.email or "",
+                "birthday": getattr(r.from_user, "birthday", None) or "",
+                "address": getattr(r.from_user, "address", None) or "",
+                "signature": getattr(r.from_user, "signature", None) or "",
             },
-            "created_at": r.created_at.isoformat()
+            "created_at": r.created_at.isoformat(),
         }
         for r in requests
     ]
