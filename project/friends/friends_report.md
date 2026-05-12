@@ -61,51 +61,174 @@ flowchart LR
     UC5 -.include.-> UC11
 ```
 
-### 1.3 好友请求生命周期泳道图（文字描述）
+### 1.3 好友请求生命周期泳道图
 
-以下用分步文本描述好友请求从发起到双方成为好友的典型工作流，涉及用户 A、系统（friends 模块）和用户 B 三个泳道。
+#### 场景一：正常发送请求并同意
 
-**场景：正常发送请求并同意**
+```mermaid
+sequenceDiagram
 
-1. **用户 A**：调用发送好友请求接口，目标为用户 B。
-2. **系统**：校验参数，检查是否向自己发送；检查是否存在已有关系记录。
-   - 若无记录，创建一条 `pending` 状态记录，from_user=A, to_user=B；返回 202。
-3. **用户 B**：调用查看收到的请求接口。
-4. **系统**：返回包含请求 ID 和 A 的信息的列表。
-5. **用户 B**：调用同意请求接口，传递请求 ID。
-6. **系统**：校验请求存在且状态为 `pending` 且 B 是接收者；将状态更新为 `accepted`；检查 A 与 B 之间是否已有私聊会话，若无则创建 `Conversation(is_group=False)` 并添加双方为参与者；返回成功信息。
-7. 双方好友列表均显示对方，分组为默认值。
+    actor A as 用户A
+    participant S as Friends系统
+    actor B as 用户B
 
-**场景：A 向 B 发送请求时，B 已向 A 发送了 pending 请求**
+    A->>S: 发送好友请求(B)
 
-1. **用户 A**：发送请求给 B。
-2. **系统**：检测到已有 B→A 的 pending 记录，直接将该记录状态改为 `accepted`，两侧立即成为好友，并触发私聊会话创建。返回 202。
+    activate S
 
-**场景：拒绝后再次发送**
+    S->>S: 参数校验
+    S->>S: 检查历史关系记录
 
-1. 已经有一条 rejected 记录（A→B）。
-2. **用户 A**：再次发送请求给 B。
-3. **系统**：检测到 rejected 记录，将其状态重置为 `pending`，相当于重新发起请求。返回 202。
+    alt 无历史记录
+        S->>S: 创建 pending 请求
+        S-->>A: 返回 202
+    end
 
-**场景：重复发送或已为好友时发送**
+    deactivate S
 
-- 若已存在 A→B 的 pending 请求，再次发送返回 400 “请求已存在”。
-- 若已经是 accepted 状态，返回 400 “已经是好友”。
+    B->>S: 查看收到的请求
+
+    activate S
+    S-->>B: 返回请求列表
+    deactivate S
+
+    B->>S: 同意好友请求
+
+    activate S
+
+    S->>S: 校验请求状态
+    S->>S: 更新状态为 accepted
+
+    alt 不存在私聊会话
+        S->>S: 创建 Conversation(is_group=False)
+        S->>S: 添加双方参与者
+    end
+
+    S-->>B: 返回成功信息
+
+    deactivate S
+
+    Note over A,B: 双方好友列表均显示对方
+```
+
+---
+
+#### 场景二：双向 pending 请求自动通过
+
+```mermaid
+sequenceDiagram
+
+    actor A as 用户A
+    participant S as Friends系统
+    actor B as 用户B
+
+    Note over B,S: 已存在 B→A 的 pending 请求
+
+    A->>S: 发送好友请求(B)
+
+    activate S
+
+    S->>S: 检测到反向 pending 请求
+    S->>S: 自动更新为 accepted
+
+    S->>S: 创建私聊会话
+    S->>S: 添加双方参与者
+
+    S-->>A: 返回 202
+
+    deactivate S
+
+    Note over A,B: 双方立即成为好友
+```
+
+---
+
+#### 场景三：拒绝后重新发送
+
+```mermaid
+sequenceDiagram
+
+    actor A as 用户A
+    participant S as Friends系统
+    actor B as 用户B
+
+    Note over S: 已存在 rejected 状态记录
+
+    A->>S: 再次发送好友请求(B)
+
+    activate S
+
+    S->>S: 将 rejected 重置为 pending
+
+    S-->>A: 返回 202
+
+    deactivate S
+```
+
+---
+
+#### 场景四：重复发送或已为好友
+
+```mermaid
+sequenceDiagram
+
+    actor A as 用户A
+    participant S as Friends系统
+
+    A->>S: 重复发送好友请求
+
+    activate S
+
+    alt 已存在 pending 请求
+        S-->>A: 400 请求已存在
+
+    else 已为 accepted 状态
+        S-->>A: 400 已经是好友
+    end
+
+    deactivate S
+```
 
 ### 1.4 状态机
 
-`Friendship` 记录的状态转换图（文字描述）：
+```mermaid
+stateDiagram-v2
+    direction LR
 
-- 初始态 `pending`。
-- 从 `pending` 可转换到 `accepted`（接收者同意）或 `rejected`（接收者拒绝）。
-- 从 `rejected` 可被发起方重置为 `pending`（重新发送请求）。
-- `accepted` 为终态（除非通过删除好友移除记录）。
-- 特殊转换：如果 B→A 存在 `pending` 记录，当 A→B 发送请求时，记录直接从 `pending` 变为 `accepted`（双向奔赴直接成为好友）。
+    [*] --> pending : 创建好友请求
 
-状态机保护条件：
-- `pending → accepted`：操作者必须是接收方（to_user）。
-- `pending → rejected`：操作者必须是接收方。
-- `rejected → pending`：操作者必须是原始发起方（from_user）。
+    pending --> accepted : 同意
+    pending --> rejected : 拒绝
+
+    rejected --> pending : 重新发送请求
+
+    accepted --> [*] : 删除好友
+
+    note right of pending
+        若存在反向 pending 请求：
+        可直接自动 accepted
+    end note
+```
+
+状态转换约束：
+
+- `pending → accepted`
+  - 仅接收方（to_user）允许执行。
+
+- `pending → rejected`
+  - 仅接收方允许执行。
+
+- `rejected → pending`
+  - 仅原始发送方（from_user）允许执行。
+
+特殊逻辑：
+
+- 若系统检测到：
+  - 已存在 `B → A` 的 `pending` 请求；
+  - 此时 A 再向 B 发送请求；
+- 则系统直接将原记录更新为 `accepted`；
+- 双方立即成为好友；
+- 并自动创建私聊会话（若不存在）。
 
 ---
 
@@ -129,7 +252,7 @@ flowchart LR
 
 - 所有接口返回格式统一为 JSON，结构为：
   - 成功：`{"code": 0, "info": "Succeed", "data": ... }` 或仅 `{"code": 0, "info": "..."}`，部分接口 204 无内容。
-  - 失败：`{"code": 非 0 整数, "info": "错误描述"}`，HTTP 状态码通常为 400、401 等。
+  - 失败：`{"code": 非 0 整数, "info": "错误描述"}`，HTTP 状态码按照前后端交流达成的共识确定。
 - 身份验证：除登录接口外，所有 `/api/friends/` 下的端点都需要在请求头 `Authorization` 中携带 Bearer JWT Token，由 `jwt_required` 装饰器处理，无效或缺失返回 401。
 - 请求体格式：对于 POST 和 PUT，使用 JSON 格式，`Content-Type: application/json`。
 
@@ -141,7 +264,8 @@ flowchart LR
 - **功能**：返回当前用户的所有已接受好友，包含好友 ID、用户名、头像 URL（若未设置则为空字符串）以及当前用户对该好友的分组名称。
 - **请求**：无请求体。
 - **成功响应**：200 OK
-  - body 示例（不含代码块）：
+  - body 示例：
+    ```
     {
       "code": 0,
       "data": [
@@ -153,6 +277,7 @@ flowchart LR
         }
       ]
     }
+    ```
 - **错误**：401 未认证。
 
 #### 2.3.2 发送好友请求 / 查看收到的请求
@@ -201,6 +326,7 @@ flowchart LR
 - **端点**：`GET /api/friends/requests/sent/`
 - **功能**：返回当前用户发出的、状态为 `pending` 的请求列表，包含接收者信息及创建时间。
 - **成功响应**：200 OK，格式与收到的请求类似，但用户信息放在 `to_user` 字段中。
+  ```json
   {
     "code": 0,
     "data": [
@@ -219,6 +345,7 @@ flowchart LR
       }
     ]
   }
+  ```
 
 #### 2.3.4 同意好友请求
 
@@ -226,10 +353,12 @@ flowchart LR
 - **功能**：接收方（to_user）同意指定 ID 的好友请求，成功后关系变为 `accepted`，并自动创建私聊会话（若不存在）。
 - **请求体**：空 JSON 对象 `{}`。
 - **成功响应**：200 OK
+  ```json
   {
     "code": 0,
     "info": "Friend accepted"
   }
+  ```
 - **错误**：
   - 400：请求不存在（`请求不存在`）、请求状态不是 pending（`请求状态错误`）、当前用户非接收者（视为请求不存在）。
 
@@ -239,10 +368,12 @@ flowchart LR
 - **功能**：接收方拒绝待处理请求，状态变为 `rejected`。
 - **请求体**：空 JSON 对象 `{}`。
 - **成功响应**：200 OK
+  ```json
   {
     "code": 0,
     "info": "Friend request rejected"
   }
+  ```
 - **错误**：
   - 400：请求不存在或状态错误。
 
@@ -251,14 +382,18 @@ flowchart LR
 - **端点**：`PUT /api/friends/{friend_id}/group/`
 - **功能**：更新当前用户对指定好友的分组名称（仅修改自己的分组字段）。
 - **请求体**：
+  ```json
   {
     "group_name": "新分组名"
   }
+  ```
 - **成功响应**：200 OK
+  ```json
   {
     "code": 0,
     "info": "Succeed"
   }
+  ```
 - **错误**：
   - 400：好友关系不存在（`好友关系不存在`）、`friend_id` 对应的用户不是好友。
 
@@ -275,6 +410,7 @@ flowchart LR
 - **端点**：`GET /api/friends/{friend_id}/info/`
 - **功能**：查看指定好友的公开资料信息，无需验证好友关系（只需用户存在）。
 - **成功响应**：200 OK
+  ```json
   {
     "code": 0,
     "data": {
@@ -287,6 +423,7 @@ flowchart LR
       "signature": "签名内容"
     }
   }
+  ```
 - **错误**：
   - 400：用户不存在（`User not found`）。
 
@@ -295,10 +432,12 @@ flowchart LR
 - **端点**：`GET /api/friends/groups/`
 - **功能**：返回当前用户所有已接受好友的分组名称（去重，排序）。
 - **成功响应**：200 OK
+  ```json
   {
     "code": 0,
     "data": ["同事", "同学", "默认分组"]
   }
+  ```
 
 ### 2.4 认证与通用错误
 
