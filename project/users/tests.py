@@ -161,6 +161,59 @@ class UserAuthAPITestCase(TestCase):
         self.assertEqual(user.avatar, update_data['avatar'])
         self.assertTrue(check_password(update_data['password'], user.password))
 
+    def test_update_email_with_current_password(self):
+        """修改邮箱时携带 old_password 做身份校验，不要求同时提交新密码"""
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        self.assertEqual(reg_resp.status_code, 201)
+        login_resp = self.client.post(
+            self.login_url,
+            data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}),
+            content_type='application/json',
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        token = login_resp.json()['data']['token']
+
+        new_mail = 'moved@example.com'
+        response = self.client.put(
+            self.profile_url,
+            data=json.dumps(
+                {
+                    'email': new_mail,
+                    'old_password': self.user_data['password'],
+                }
+            ),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['code'], 0)
+        user = User.objects.get(username=self.user_data['username'])
+        self.assertEqual(user.email, new_mail)
+
+    def test_update_email_rejects_wrong_current_password(self):
+        reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')
+        self.assertEqual(reg_resp.status_code, 201)
+        login_resp = self.client.post(
+            self.login_url,
+            data=json.dumps({'email': self.user_data['email'], 'password': self.user_data['password']}),
+            content_type='application/json',
+        )
+        token = login_resp.json()['data']['token']
+
+        response = self.client.put(
+            self.profile_url,
+            data=json.dumps(
+                {
+                    'email': 'other@example.com',
+                    'old_password': 'wrong-password',
+                }
+            ),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['code'], 1004)
+
     def test_delete_user_account(self):
         """测试注销当前用户"""
         reg_resp = self.client.post(self.register_url, data=json.dumps(self.user_data), content_type='application/json')

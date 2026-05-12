@@ -125,20 +125,30 @@ def user_profile(req: HttpRequest):
 
         old_password = body.get("old_password")
         new_password = body.get("password")
+        new_email = body.get("email")
+        email_changing = (
+            new_email is not None
+            and str(new_email).strip() != (user.email or "").strip()
+        )
+
         if new_password and not old_password:
             return request_failed(-2, "Old password required to change password", status_code=400)
-        if old_password and not new_password:
-            return request_failed(-2, "New password required to change password", status_code=400)
+
         if old_password and new_password:
             if not user.check_password(old_password):
                 return request_failed(1004, "Invalid old password", status_code=400)
             user.password = make_password(new_password)
+        elif old_password and not new_password:
+            # 仅带 old_password、不带新密码时：要么是误请求，要么是「改邮箱」前的身份校验
+            if not email_changing:
+                return request_failed(-2, "New password required to change password", status_code=400)
+            if not user.check_password(old_password):
+                return request_failed(1004, "Invalid old password", status_code=400)
 
         new_username = body.get("username")
         if new_username:
             user.username = new_username
 
-        new_email = body.get("email")
         if new_email:
             if User.objects.filter(email=new_email).exclude(id=user.id).exists():
                 return request_failed(-2, "Invalid parameters", status_code=400)
