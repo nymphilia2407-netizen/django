@@ -753,3 +753,27 @@ class ChatAPITestCase(TestCase):
                                 **self._auth_header(self.token2))
         print(f"NON-MEMBER INVITE: {resp.status_code} {resp.content}")
         self.assertEqual(resp.status_code, 403)
+        
+    def test_owner_deletion_dissolves_group(self):
+        """群主注销账号后，其拥有的群聊自动解散"""
+        group = Conversation.objects.create(is_group=True, name='Owner Dies')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        ConversationParticipant.objects.create(conversation=group, user=self.user2, role='member')
+        self.assertTrue(Conversation.objects.filter(id=group.id).exists())
+
+        # user1 注销账号
+        resp = self.client.delete('/api/users/me/', **self._auth_header(self.token1))
+        print(f"DELETE USER (owner): {resp.status_code}")
+        self.assertEqual(resp.status_code, 204)  # 注销返回204
+
+        # user1 已被删除
+        self.assertFalse(User.objects.filter(id=self.user1.id).exists())
+
+        # 群聊应被级联删除
+        self.assertFalse(Conversation.objects.filter(id=group.id).exists())
+        self.assertFalse(ConversationParticipant.objects.filter(conversation_id=group.id).exists())
+
+        # 其他成员（user2）尝试访问群详情应返回 404
+        resp2 = self.client.get(f'/api/groups/{group.id}/', **self._auth_header(self.token2))
+        print(f"GET DELETED GROUP by user2: {resp2.status_code} {resp2.content}")
+        self.assertEqual(resp2.status_code, 404)
