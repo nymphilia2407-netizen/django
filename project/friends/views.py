@@ -229,3 +229,27 @@ def friend_requests_dispatch(req: HttpRequest):
     elif req.method == "POST":
         return send_friend_request(req)
     return BAD_METHOD
+
+from django.db.models import Q
+from .models import Friendship
+
+@jwt_required
+def get_friend_groups(req: HttpRequest):
+    """获取当前用户的所有好友分组名称（去重）"""
+    if req.method != "GET":
+        return BAD_METHOD
+
+    # 获取所有好友关系的 from_user_group 和 to_user_group
+    friendships = Friendship.objects.filter(
+        Q(from_user=req.user) | Q(to_user=req.user),
+        status='accepted'
+    )
+
+    groups = set()
+    for f in friendships:
+        if f.from_user_id == req.user.id:
+            groups.add(f.from_user_group)
+        else:
+            groups.add(f.to_user_group)
+
+    return request_success(data=sorted(groups))

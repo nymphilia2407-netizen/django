@@ -3,6 +3,7 @@ from . import views
 
 urlpatterns = [
     path('', views.get_friend_list, name='friend-list'),                            # GET /api/friends/
+    path('groups/', views.get_friend_groups, name='friend-groups'),
     path('requests/sent/', views.get_sent_requests, name='friend-requests-sent'),   # GET /api/friends/requests/sent/
     path('requests/', views.friend_requests_dispatch, name='friend-requests'),      # GET, POST /api/friends/requests/
     path('requests/<int:request_id>/accept/', views.accept_friend_request, name='accept-friend-request'), # POST /api/friends/requests/<request_id>/accept/

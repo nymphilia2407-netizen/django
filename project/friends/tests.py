@@ -351,3 +351,23 @@ class FriendsAPITestCase(TestCase):
             .filter(participants__user=self.user2).count(),
             1
         )
+
+    def test_get_friend_groups(self):
+        """获取好友分组列表"""
+        # 1. 创建不同分组的好友关系
+        Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted',
+                                from_user_group='家人', to_user_group='同事')
+        Friendship.objects.create(from_user=self.user1, to_user=self.user3, status='accepted',
+                                from_user_group='同学', to_user_group='同学')
+
+        # 2. 请求分组列表
+        resp = self.client.get('/api/friends/groups/', **self._auth_header(self.jwt_token1))
+        print(f"GROUPS: {resp.status_code} {resp.content}")
+        
+        # 3. 验证状态码和返回数据
+        self.assertEqual(resp.status_code, 200)
+        groups = resp.json()['data']
+        self.assertIn('家人', groups)
+        self.assertIn('同学', groups)
+        # 不应包含对方的视角分组
+        self.assertNotIn('同事', groups)
