@@ -446,6 +446,44 @@ def group_detail(req: HttpRequest,group_id: int):
         )
         return JsonResponse({"code":0,"info":"Group dissolved"},status=200)
 
+    # ---------- 修改群名称 ----------
+    if req.method=="PATCH":
+        try:
+            conv=Conversation.objects.get(id=group_id,is_group=True)
+        except Conversation.DoesNotExist:
+            return request_failed(404,"Group not found",status_code=404)
+
+        try:
+            user_part=ConversationParticipant.objects.get(conversation=conv,user=req.user)
+        except ConversationParticipant.DoesNotExist:
+            return request_failed(403,"You are not in this group.",status_code=403)
+
+        if user_part.role not in ('owner','admin'):
+            return request_failed(3,"Permission denied",status_code=403)
+
+        body=req.json_data
+        new_name=body.get("group_name","").strip()
+        if not new_name:
+            return request_failed(-2,"group_name cannot be empty",status_code=400)
+
+        conv.name=new_name
+        conv.save(update_fields=['name'])
+
+        # 可选：广播群名称变更
+        member_ids=list(
+            ConversationParticipant.objects.filter(conversation=conv)
+            .values_list("user_id",flat=True)
+        )
+        broadcast_group_sync(
+            member_ids,
+            {
+                "action":"group_name_updated",
+                "conversation_id":conv.id,
+                "group_name":conv.name,
+            },
+        )
+        return request_success(info="Group name updated")
+
     # ---------- 群详情 ----------
     if req.method !="GET":
         return BAD_METHOD

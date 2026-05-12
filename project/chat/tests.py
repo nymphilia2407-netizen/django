@@ -777,3 +777,36 @@ class ChatAPITestCase(TestCase):
         resp2 = self.client.get(f'/api/groups/{group.id}/', **self._auth_header(self.token2))
         print(f"GET DELETED GROUP by user2: {resp2.status_code} {resp2.content}")
         self.assertEqual(resp2.status_code, 404)
+    
+    def test_rename_group_success(self):
+        """群主修改群名称成功"""
+        group = Conversation.objects.create(is_group=True, name='OldName')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        resp = self.client.patch(f'/api/groups/{group.id}/',
+                                data=json.dumps({'group_name': 'NewName'}),
+                                content_type='application/json',
+                                **self._auth_header(self.token1))
+        print(f"RENAME GROUP: {resp.status_code} {resp.content}")
+        self.assertEqual(resp.status_code, 200)
+        group.refresh_from_db()
+        self.assertEqual(group.name, 'NewName')
+
+    def test_rename_group_forbidden(self):
+        """普通成员修改群名称被拒绝"""
+        group = Conversation.objects.create(is_group=True, name='NoRename')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='member')
+        resp = self.client.patch(f'/api/groups/{group.id}/',
+                                data=json.dumps({'group_name': 'Fail'}),
+                                content_type='application/json',
+                                **self._auth_header(self.token1))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_rename_group_empty_name(self):
+        """空名称被拒绝"""
+        group = Conversation.objects.create(is_group=True, name='Empty')
+        ConversationParticipant.objects.create(conversation=group, user=self.user1, role='owner')
+        resp = self.client.patch(f'/api/groups/{group.id}/',
+                                data=json.dumps({'group_name': ''}),
+                                content_type='application/json',
+                                **self._auth_header(self.token1))
+        self.assertEqual(resp.status_code, 400)

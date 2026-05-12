@@ -1,230 +1,382 @@
-# `friends` 模块开发文档
+# friends 模块开发文档
 
-本文档详细说明 `friends` 应用模块的设计与实现，涵盖好友关系的全生命周期管理，包括发送请求、审核、分组、删除以及相关的业务逻辑。供开发、测试与维护参考。
-
-## 1. 模块概述
-
-`friends` 模块是即时通讯系统社交关系的核心，负责管理用户之间的好友连接。主要功能包括：
-
-1.  **好友列表**：查看所有已接受的好友，并支持按自定义分组展示。
-2.  **好友请求**：发送好友申请、查看收到的待处理请求、查看自己发出的待处理请求。
-3.  **处理请求**：接受或拒绝好友请求；接受后自动创建两人之间的私聊会话。
-4.  **分组管理**：修改指定好友的分组名称（仅影响自己的视角）。
-5.  **删除好友**：解除好友关系，从数据库彻底移除记录。
-6.  **好友详情**：查看特定好友的公开资料信息。
-7.  **服务层封装**：核心逻辑集中在 `FriendService`，利用数据库事务保证数据一致性，并提供静态工具方法供其他模块复用。
-
-本模块遵循 RESTful API 设计，所有接口返回统一格式的 JSON 数据。
+本文档对即时通讯系统中 `friends`（好友）模块进行全面说明，涵盖需求分析、工作流程、模块与 API 设计以及数据库结构，帮助开发、测试与维护人员快速掌握该模块的设计与实现。
 
 ---
 
-## 2. 数据模型 (`models.py`)
-
-- **路径**: `friends/models.py`
-
-核心模型为 `Friendship`，用于记录两个用户之间的社交关系。一条记录即可描述关系，方向由 `from_user`（发起方）和 `to_user`（接收方）区分。
-
-| 字段名            | 类型            | 描述                                                         |
-| ----------------- | --------------- | ------------------------------------------------------------ |
-| `id`              | `AutoField`     | 主键，自动生成。                                             |
-| `from_user`       | `ForeignKey`    | 发起请求的用户，关联 `User` 模型。                           |
-| `to_user`         | `ForeignKey`    | 接收请求的用户，关联 `User` 模型。                           |
-| `status`          | `CharField`     | 关系状态：`pending`（待处理）、`accepted`（已接受）、`rejected`（已拒绝）。 |
-| `from_user_group` | `CharField`     | 发起方对该好友的分组名称，默认 “默认分组”。                  |
-| `to_user_group`   | `CharField`     | 接收方对该好友的分组名称，默认 “默认分组”。                  |
-| `created_at`      | `DateTimeField` | 记录创建时间，自动设置。                                     |
-| `updated_at`      | `DateTimeField` | 最后更新时间，每次保存自动刷新。                             |
-
-**关键设计**:
-
-- **双向唯一性**：通过 `UniqueConstraint` 确保两个用户之间只存在一条 `Friendship` 记录，无论是 `A→B` 还是 `B→A` 都用同一条记录表示。
-- **防自添加**：`CheckConstraint` 禁止 `from_user` 与 `to_user` 相同，防止用户添加自己。
-- **独立分组**：`from_user_group` 和 `to_user_group` 分别由双方各自维护，互不影响，实现好友列表的自定义分组功能。
-- **查询优化**：在 `(from_user, status)` 和 `(to_user, status)` 上建立组合索引，加快好友列表和请求列表的检索速度。
-- **管理后台**：`FriendshipAdmin` 配置了列表展示、搜索、筛选、只读字段以及批量操作（标记为已接受/已拒绝），方便后台管理。
-
----
-
-## 3. 服务层 (`services/friend_service.py`)
-
-- **路径**: `friends/services/friend_service.py`
-
-`FriendService` 是一个纯静态方法类，封装了所有与好友相关的核心业务逻辑，并通过 `@transaction.atomic` 确保在多步骤操作时的数据一致性。该层作为 HTTP 视图与数据模型之间的中间层，也被 `chat` 模块调用以校验好友关系。
-
-### 3.1 发送好友请求 (`send_request`)
-
-处理发送好友请求的复杂逻辑：
-- 校验不能向自己发送。
-- 检查是否已存在关系记录（任一方向）。
-  - 若对方已向自己发送 `pending` 请求，则直接将该请求状态改为 `accepted`，双方立即成为好友。
-  - 若已存在 `accepted` 记录，则抛出“已经是好友”错误。
-  - 若存在自己发出的 `pending` 请求，则提示“请求已存在”。
-  - 若之前存在 `rejected` 记录，则将其状态重置为 `pending`，允许再次申请。
-- 若无任何记录，则创建一条新的 `pending` 记录。
-
-### 3.2 接受好友请求 (`accept_request`)
-
-- 仅请求的接收方（`to_user`）可以操作。
-- 校验请求状态必须为 `pending`，否则抛出错误。
-- 将状态更新为 `accepted`。
-- **副作用**：自动检查双方是否已有私聊会话，若无则创建一个 `Conversation(is_group=False)` 并为两人添加参与者记录，确保好友可以立即聊天。
-
-### 3.3 拒绝好友请求 (`reject_request`)
-
-- 仅接收方可操作。
-- 校验状态为 `pending` 后将其改为 `rejected`。
-
-### 3.4 获取好友列表 (`get_friends`)
-
-- 查询所有 `accepted` 且与当前用户相关的记录（无论是发起方还是接收方）。
-- 返回一个列表，每项包含好友的 `User` 对象以及当前用户视角的分组名称（若当前用户是发起方则取 `from_user_group`，否则取 `to_user_group`）。
-
-### 3.5 修改好友分组 (`change_group_name`)
-
-- 找到双方均为 `accepted` 的记录，根据当前用户在记录中的位置，更新对应的分组字段（`from_user_group` 或 `to_user_group`）。
-
-### 3.6 删除好友 (`delete_friend`)
-
-- 查找 `accepted` 记录，若存在则直接删除整条记录，彻底解除好友关系。
-
-### 3.7 工具方法与查询
-
-- **`are_friends(user1, user2)`**：静态方法，判断任意两个用户是否为好友（状态为 `accepted`）。被 `chat` 模块的会话列表和群创建逻辑频繁调用。
-- **`get_received_requests(user)`**：获取当前用户作为接收方且状态为 `pending` 的请求。
-- **`get_sent_requests(user)`**：获取当前用户作为发起方且状态为 `pending` 的请求。
-
----
-
-## 4. API 视图 (`views.py`)
-
-- **路径**: `friends/views.py`
-
-所有视图函数均使用自定义装饰器 `@jwt_required` 进行身份验证，该装饰器从请求头 `Authorization` 中提取 Bearer Token，校验 JWT 后获取用户对象并附加到 `req.user`。若未认证或 Token 无效，返回 401。
-
-### 4.1 `get_friend_list(req)` – 获取好友列表
-
-- **方法**: `GET`
-- **端点**: `/api/friends/`
-- **功能**: 调用 `FriendService.get_friends` 获取好友数据，构造包含 `user_id`, `username`, `avatar`, `group_name` 的列表返回。头像为空时返回空字符串。
-
-### 4.2 `friend_requests_dispatch(req)` – 请求分发
-
-- **方法**: `GET` / `POST`
-- **端点**: `/api/friends/requests/`
-- **GET**: 返回当前用户收到的所有 `pending` 好友请求，每项包含 `request_id`, 发送者信息（`user_id`, `username`, `avatar`）及 `created_at`。
-- **POST**: 发送好友请求。需要请求体 `{"target_user_id": <int>}`。成功返回 202，失败返回 400 并包含具体错误信息（如“请求已存在”“已经是好友”等）。
-
-### 4.3 `get_sent_requests(req)` – 查看已发送请求
-
-- **方法**: `GET`
-- **端点**: `/api/friends/requests/sent/`
-- **功能**: 返回当前用户发出且状态为 `pending` 的请求列表，每项包含接收者信息及创建时间。
-
-### 4.4 `accept_friend_request(req, request_id)` – 同意好友请求
-
-- **方法**: `POST`
-- **端点**: `/api/friends/requests/<id>/accept/`
-- **功能**: 调用服务层方法接受请求。成功后返回 `"Friend accepted"`，自动创建私聊。若请求不存在或状态不正确，返回 400。
-
-### 4.5 `reject_friend_request(req, request_id)` – 拒绝好友请求
-
-- **方法**: `POST`
-- **端点**: `/api/friends/requests/<id>/reject/`
-- **功能**: 调用服务层方法拒绝请求。成功返回 `"Friend request rejected"`。
-
-### 4.6 `change_friend_group(req, friend_id)` – 修改好友分组
-
-- **方法**: `PUT`
-- **端点**: `/api/friends/<friend_id>/group/`
-- **请求体**: `{"group_name": "新分组名"}`
-- **功能**: 更新当前用户对指定好友的分组名称，失败时返回 400（如非好友关系）。
-
-### 4.7 `delete_friend(req, friend_id)` – 删除好友
-
-- **方法**: `DELETE`
-- **端点**: `/api/friends/<friend_id>/`
-- **功能**: 调用服务层方法删除好友关系，成功返回 `204 No Content`，若对方不存在或非好友则返回 400。
-
-### 4.8 `info_friend(req, friend_id)` – 好友详情
-
-- **方法**: `GET`
-- **端点**: `/api/friends/<friend_id>/info/`
-- **功能**: 返回指定好友的公开信息，包括 `user_id`, `username`, `email`, `avatar`, `birthday`, `address`, `signature`。主要用于查看好友的详细资料。
-
----
-
-## 5. URL 路由 (`urls.py`)
-
-- **路径**: `friends/urls.py`
-
-路由前缀统一为 `/api/friends/`，具体映射如下：
-
-| 完整路径                                   | 视图函数                 | 方法       | 描述                   |
-| ------------------------------------------ | ------------------------ | ---------- | ---------------------- |
-| `/api/friends/`                            | `get_friend_list`        | GET        | 获取好友列表           |
-| `/api/friends/requests/`                   | `friend_requests_dispatch` | GET / POST | 获取收到的请求 / 发送请求 |
-| `/api/friends/requests/sent/`              | `get_sent_requests`      | GET        | 查看已发送请求         |
-| `/api/friends/requests/<id>/accept/`       | `accept_friend_request`  | POST       | 同意好友请求           |
-| `/api/friends/requests/<id>/reject/`       | `reject_friend_request`  | POST       | 拒绝好友请求           |
-| `/api/friends/<friend_id>/group/`          | `change_friend_group`    | PUT        | 修改好友分组           |
-| `/api/friends/<friend_id>/`                | `delete_friend`          | DELETE     | 删除好友               |
-| `/api/friends/<friend_id>/info/`           | `info_friend`            | GET        | 好友详细信息           |
-
-所有端点都需要有效的 JWT 认证。
-
----
-
-## 6. 单元测试 (`tests.py`)
-
-- **路径**: `friends/tests.py`
-- **测试类**: `FriendsAPITestCase(TestCase)`
-
-提供了 **20+** 个测试用例，覆盖所有 HTTP 接口以及服务层的关键逻辑。测试使用 Django 测试客户端，预创建多个用户并获取 JWT，模拟真实请求。
-
-**主要测试覆盖范围**：
-
-- **好友列表**
-  - 空列表场景：新用户无好友时返回空数组。
-  - 有好友场景：验证返回结构包含 `user_id`、`username`、`avatar`、`group_name`；验证双方各自看到的分组名称不同。
-  - 双向性：确认好友关系是双向的，双方都能看到对方。
-
-- **发送好友请求**
-  - 成功发送返回 202，数据库中出现 `pending` 记录。
-  - 自我添加返回 400。
-  - 重复发送返回 400，提示“请求已存在”。
-  - 已是好友再次发送返回 400，提示“已经是好友”。
-  - 被拒绝后重新发送：验证原 `rejected` 记录变为 `pending`。
-
-- **查看收到的请求**
-  - 存在请求时返回正确的 `request_id` 和发送者信息。
-  - 无请求时返回空列表。
-
-- **同意好友请求**
-  - 接受后状态变为 `accepted`，自动创建私聊会话（验证 `Conversation` 记录存在）。
-  - 重复接受已处理请求返回错误（状态不是 `pending`）。
-  - 请求 ID 不存在返回错误。
-  - 非接收者操作返回错误。
-
-- **拒绝好友请求**
-  - 拒绝后状态变为 `rejected`。
-  - 拒绝不存在的请求返回错误。
-
-- **修改好友分组**
-  - 修改成功且数据库字段更新。
-  - 对非好友操作返回错误。
-
-- **删除好友**
-  - 删除成功后返回 204，数据库中记录消失。
-  - 删除非好友返回错误。
-
-- **权限与认证**
-  - 所有端点在没有提供 Token 的情况下返回 401 或 405。
-
-- **额外验证**
-  - 自动私聊创建：通过服务层和 API 均验证接受好友后会话的创建，且重复接受不会创建重复会话。
-  - 边界场景：覆盖好友关系的多样性，确保业务规则健壮。
-
-测试前需要执行数据库迁移，运行命令：
-```bash
-python manage.py test friends
+## 1. 需求分析
+
+### 1.1 用户故事
+
+| 编号 | 角色 | 用户故事 | 验收条件 |
+|------|------|----------|----------|
+| US1 | 用户 | 作为用户，我可以查看自己的好友列表，并看到好友所属的分组。 | 调用好友列表接口，返回已接受的好友，包含用户信息及我设置的分组名称。 |
+| US2 | 用户 | 作为用户，我可以向其他用户发送好友请求。 | 给定目标用户 ID，发送请求后，对方能收到一条待处理请求；若已存在记录则按规则处理（直接成为好友、提示重复、恢复已拒绝请求等）。 |
+| US3 | 用户 | 作为用户，我可以查看自己收到的待处理好友请求。 | 请求列表接口返回所有状态为 pending 且接收者是我的记录，包含发送者信息。 |
+| US4 | 用户 | 作为用户，我可以查看自己发出的待处理好友请求。 | 发出的请求接口返回我发起且状态为 pending 的记录，包含接收者信息。 |
+| US5 | 用户 | 作为用户，我可以同意好友请求，同意后双方成为好友并自动建立私聊会话。 | 同意请求后，关系状态变为 accepted，系统检查并创建一个私聊会话（若不存在），在聊天模块中可见。 |
+| US6 | 用户 | 作为用户，我可以拒绝好友请求。 | 拒绝后，关系状态变为 rejected，对方可以再次发送请求。 |
+| US7 | 用户 | 作为用户，我可以修改某个好友的分组名称（仅影响自己视角）。 | 调用修改分组接口，更新我在 Friendship 记录中对应的分组字段，不影响对方的分组。 |
+| US8 | 用户 | 作为用户，我可以删除好友，彻底解除好友关系。 | 删除后，Friendship 记录被移除，双方不再互为好友，与此关联的聊天功能以各自历史对话为准。 |
+| US9 | 用户 | 作为用户，我可以查看特定好友的公开资料信息。 | 通过好友详情接口返回指定用户的 username、email、avatar、birthday、address、signature 等信息。 |
+| US10 | 管理员 | 作为后台管理员，可以在 Django Admin 中查看、筛选、搜索好友关系，并且可以批量标记请求为已接受或已拒绝，但不能新增、修改或删除记录（超级管理员可删除/修改）。 | 后台列表显示 ID、关系描述、发起者、接收者、状态、是否好友等列；支持搜索用户名、按状态/创建时间筛选；普通管理员无新增、修改、删除权限。 |
+
+### 1.2 用例图
+
+```mermaid
+flowchart LR
+
+    %% ===== 参与者 =====
+    User([普通用户])
+    Admin([后台管理员])
+
+    %% ===== 用例 =====
+    UC1((查看好友列表))
+    UC2((发送好友请求))
+    UC3((查看收到的请求))
+    UC4((查看发出的请求))
+    UC5((同意好友请求))
+    UC6((拒绝好友请求))
+    UC7((修改好友分组))
+    UC8((删除好友))
+    UC9((查看好友详情))
+    UC10((后台查看/筛选/批量操作))
+    UC11((自动创建私聊会话))
+
+    %% ===== 普通用户关联 =====
+    User --> UC1
+    User --> UC2
+    User --> UC3
+    User --> UC4
+    User --> UC5
+    User --> UC6
+    User --> UC7
+    User --> UC8
+    User --> UC9
+
+    %% ===== 管理员关联 =====
+    Admin --> UC10
+
+    %% ===== 扩展逻辑 =====
+    UC5 -.include.-> UC11
 ```
+
+### 1.3 好友请求生命周期泳道图（文字描述）
+
+以下用分步文本描述好友请求从发起到双方成为好友的典型工作流，涉及用户 A、系统（friends 模块）和用户 B 三个泳道。
+
+**场景：正常发送请求并同意**
+
+1. **用户 A**：调用发送好友请求接口，目标为用户 B。
+2. **系统**：校验参数，检查是否向自己发送；检查是否存在已有关系记录。
+   - 若无记录，创建一条 `pending` 状态记录，from_user=A, to_user=B；返回 202。
+3. **用户 B**：调用查看收到的请求接口。
+4. **系统**：返回包含请求 ID 和 A 的信息的列表。
+5. **用户 B**：调用同意请求接口，传递请求 ID。
+6. **系统**：校验请求存在且状态为 `pending` 且 B 是接收者；将状态更新为 `accepted`；检查 A 与 B 之间是否已有私聊会话，若无则创建 `Conversation(is_group=False)` 并添加双方为参与者；返回成功信息。
+7. 双方好友列表均显示对方，分组为默认值。
+
+**场景：A 向 B 发送请求时，B 已向 A 发送了 pending 请求**
+
+1. **用户 A**：发送请求给 B。
+2. **系统**：检测到已有 B→A 的 pending 记录，直接将该记录状态改为 `accepted`，两侧立即成为好友，并触发私聊会话创建。返回 202。
+
+**场景：拒绝后再次发送**
+
+1. 已经有一条 rejected 记录（A→B）。
+2. **用户 A**：再次发送请求给 B。
+3. **系统**：检测到 rejected 记录，将其状态重置为 `pending`，相当于重新发起请求。返回 202。
+
+**场景：重复发送或已为好友时发送**
+
+- 若已存在 A→B 的 pending 请求，再次发送返回 400 “请求已存在”。
+- 若已经是 accepted 状态，返回 400 “已经是好友”。
+
+### 1.4 状态机
+
+`Friendship` 记录的状态转换图（文字描述）：
+
+- 初始态 `pending`。
+- 从 `pending` 可转换到 `accepted`（接收者同意）或 `rejected`（接收者拒绝）。
+- 从 `rejected` 可被发起方重置为 `pending`（重新发送请求）。
+- `accepted` 为终态（除非通过删除好友移除记录）。
+- 特殊转换：如果 B→A 存在 `pending` 记录，当 A→B 发送请求时，记录直接从 `pending` 变为 `accepted`（双向奔赴直接成为好友）。
+
+状态机保护条件：
+- `pending → accepted`：操作者必须是接收方（to_user）。
+- `pending → rejected`：操作者必须是接收方。
+- `rejected → pending`：操作者必须是原始发起方（from_user）。
+
+---
+
+## 2. 模块与 API 文档
+
+### 2.1 模块划分
+
+`friends` 模块采用典型 Django 应用结构，各个文件职责如下：
+
+| 文件 / 类 | 用途 |
+|-----------|------|
+| `models.py` | 定义核心数据模型 `Friendship`，包括字段、约束、索引，以及 `__str__` 方法。 |
+| `services/friend_service.py` | 业务逻辑层，`FriendService` 类封装所有好友相关操作（发送请求、接受、拒绝、删除、分组、查询等），使用数据库事务保证一致性，并为其他模块提供 `are_friends` 等静态工具方法。 |
+| `views.py` | HTTP 视图层，通过装饰器实现 JWT 认证，接收请求并调用服务层方法，返回统一格式的 JSON 响应。所有视图均支持正确的 HTTP 方法，并对异常进行捕获。 |
+| `urls.py` | URL 路由配置，将 API 端点映射到相应视图函数。 |
+| `admin.py` | Django Admin 后台管理配置，`FriendshipAdmin` 定制列表展示、过滤器、搜索、只读字段、权限控制以及批量操作（标记为已接受/已拒绝）。 |
+| `apps.py` | Django 应用配置类 `FriendsConfig`。 |
+| `tests.py` | 单元测试，覆盖所有 API 端点、服务层逻辑、边界场景和权限验证，确保模块功能正确性。 |
+
+### 2.2 API 交互规范
+
+- 所有接口返回格式统一为 JSON，结构为：
+  - 成功：`{"code": 0, "info": "Succeed", "data": ... }` 或仅 `{"code": 0, "info": "..."}`，部分接口 204 无内容。
+  - 失败：`{"code": 非 0 整数, "info": "错误描述"}`，HTTP 状态码通常为 400、401 等。
+- 身份验证：除登录接口外，所有 `/api/friends/` 下的端点都需要在请求头 `Authorization` 中携带 Bearer JWT Token，由 `jwt_required` 装饰器处理，无效或缺失返回 401。
+- 请求体格式：对于 POST 和 PUT，使用 JSON 格式，`Content-Type: application/json`。
+
+### 2.3 API 详细说明
+
+#### 2.3.1 获取好友列表
+
+- **端点**：`GET /api/friends/`
+- **功能**：返回当前用户的所有已接受好友，包含好友 ID、用户名、头像 URL（若未设置则为空字符串）以及当前用户对该好友的分组名称。
+- **请求**：无请求体。
+- **成功响应**：200 OK
+  - body 示例（不含代码块）：
+    {
+      "code": 0,
+      "data": [
+        {
+          "user_id": 2,
+          "username": "friend1",
+          "avatar": "",
+          "group_name": "默认分组"
+        }
+      ]
+    }
+- **错误**：401 未认证。
+
+#### 2.3.2 发送好友请求 / 查看收到的请求
+
+- **端点**：`POST /api/friends/requests/`（发送） / `GET /api/friends/requests/`（查看收到的请求）
+- **发送请求（POST）**：
+  - 请求体：
+    {
+      "target_user_id": 整数
+    }
+  - 成功响应：202 Accepted
+    {
+      "code": 0,
+      "info": "Friend request sent"
+    }
+  - 错误响应（400）：
+    - 目标用户不存在：`{"code": -2, "info": "User not found"}`
+    - 不能添加自己：`{"code": -2, "info": "不能添加自己为好友"}`
+    - 请求已存在：`{"code": -2, "info": "请求已存在"}`
+    - 已经是好友：`{"code": -2, "info": "已经是好友"}`
+- **查看收到的请求（GET）**：
+  - 无请求体。
+  - 成功响应：200 OK
+    {
+      "code": 0,
+      "data": [
+        {
+          "request_id": 1,
+          "from_user": {
+            "user_id": 3,
+            "username": "sender",
+            "avatar": "",
+            "email": "sender@example.com",
+            "birthday": null,
+            "address": null,
+            "signature": null
+          },
+          "created_at": "2026-05-13T10:00:00"
+        }
+      ]
+    }
+  - 空列表时 `data` 为 `[]`。
+
+#### 2.3.3 查看已发送的好友请求
+
+- **端点**：`GET /api/friends/requests/sent/`
+- **功能**：返回当前用户发出的、状态为 `pending` 的请求列表，包含接收者信息及创建时间。
+- **成功响应**：200 OK，格式与收到的请求类似，但用户信息放在 `to_user` 字段中。
+  {
+    "code": 0,
+    "data": [
+      {
+        "request_id": 2,
+        "to_user": {
+          "user_id": 4,
+          "username": "receiver",
+          "avatar": "",
+          "email": "receiver@example.com",
+          "birthday": null,
+          "address": null,
+          "signature": null
+        },
+        "created_at": "2026-05-13T11:00:00"
+      }
+    ]
+  }
+
+#### 2.3.4 同意好友请求
+
+- **端点**：`POST /api/friends/requests/{request_id}/accept/`
+- **功能**：接收方（to_user）同意指定 ID 的好友请求，成功后关系变为 `accepted`，并自动创建私聊会话（若不存在）。
+- **请求体**：空 JSON 对象 `{}`。
+- **成功响应**：200 OK
+  {
+    "code": 0,
+    "info": "Friend accepted"
+  }
+- **错误**：
+  - 400：请求不存在（`请求不存在`）、请求状态不是 pending（`请求状态错误`）、当前用户非接收者（视为请求不存在）。
+
+#### 2.3.5 拒绝好友请求
+
+- **端点**：`POST /api/friends/requests/{request_id}/reject/`
+- **功能**：接收方拒绝待处理请求，状态变为 `rejected`。
+- **请求体**：空 JSON 对象 `{}`。
+- **成功响应**：200 OK
+  {
+    "code": 0,
+    "info": "Friend request rejected"
+  }
+- **错误**：
+  - 400：请求不存在或状态错误。
+
+#### 2.3.6 修改好友分组
+
+- **端点**：`PUT /api/friends/{friend_id}/group/`
+- **功能**：更新当前用户对指定好友的分组名称（仅修改自己的分组字段）。
+- **请求体**：
+  {
+    "group_name": "新分组名"
+  }
+- **成功响应**：200 OK
+  {
+    "code": 0,
+    "info": "Succeed"
+  }
+- **错误**：
+  - 400：好友关系不存在（`好友关系不存在`）、`friend_id` 对应的用户不是好友。
+
+#### 2.3.7 删除好友
+
+- **端点**：`DELETE /api/friends/{friend_id}/`
+- **功能**：删除当前用户与指定用户之间的好友关系（只要存在 accepted 记录），彻底移除 `Friendship` 记录。
+- **成功响应**：204 No Content（无响应体）。
+- **错误**：
+  - 400：用户不存在（`User not found`）或好友关系不存在（`好友关系不存在`）。
+
+#### 2.3.8 好友详细信息
+
+- **端点**：`GET /api/friends/{friend_id}/info/`
+- **功能**：查看指定好友的公开资料信息，无需验证好友关系（只需用户存在）。
+- **成功响应**：200 OK
+  {
+    "code": 0,
+    "data": {
+      "user_id": 2,
+      "username": "friend1",
+      "email": "friend1@test.com",
+      "avatar": "/media/avatars/avatar1.png",
+      "birthday": "1995-08-20",
+      "address": "北京",
+      "signature": "签名内容"
+    }
+  }
+- **错误**：
+  - 400：用户不存在（`User not found`）。
+
+#### 2.3.9 获取好友分组列表
+
+- **端点**：`GET /api/friends/groups/`
+- **功能**：返回当前用户所有已接受好友的分组名称（去重，排序）。
+- **成功响应**：200 OK
+  {
+    "code": 0,
+    "data": ["同事", "同学", "默认分组"]
+  }
+
+### 2.4 认证与通用错误
+
+| 状态码 | 含义 |
+|--------|------|
+| 401 | 未携带 Authorization 头，或 JWT 无效/过期 |
+| 403 | JWT 中的用户 ID 在数据库中不存在 |
+| 405 | 请求方法不允许（接口只接受特定的 HTTP 动词） |
+| 400 | 业务逻辑错误（如数据校验失败、不存在等） |
+| 202 | 好友请求发送成功 |
+| 200 | 操作成功 |
+| 204 | 操作成功（删除）且无响应体 |
+
+---
+
+## 3. 数据库设计文档
+
+### 3.1 核心数据模型
+
+模块仅包含一个核心模型 `Friendship`，用于记录用户之间的关系。其设计理念是：一条记录代表两个用户之间的唯一关系，方向由 `from_user`（发起方）和 `to_user`（接收方）区分，独立分组字段允许双方各自维护分组名称。
+
+### 3.2 Friendship 表结构
+
+| 字段名 | 类型 | 约束 | 描述 |
+|--------|------|------|------|
+| `id` | `AutoField` | 主键，自动生成 | 记录唯一标识 |
+| `from_user` | `ForeignKey(User)` | `on_delete=CASCADE`，`related_name='sent_requests'` | 发起请求的用户 |
+| `to_user` | `ForeignKey(User)` | `on_delete=CASCADE`，`related_name='received_requests'` | 接收请求的用户 |
+| `status` | `CharField(max_length=10)` | 可选值：`pending`、`accepted`、`rejected`；默认 `pending` | 好友请求的状态 |
+| `from_user_group` | `CharField(max_length=50)` | 默认 "默认分组" | 发起方对该好友的分组名称 |
+| `to_user_group` | `CharField(max_length=50)` | 默认 "默认分组" | 接收方对该好友的分组名称 |
+| `created_at` | `DateTimeField` | `auto_now_add=True` | 记录创建时间 |
+| `updated_at` | `DateTimeField` | `auto_now=True` | 最后更新时间 |
+
+### 3.3 约束与索引
+
+- **CheckConstraint**：
+  - 名称：`prevent_self_friendship`
+  - 条件：`~Q(from_user=F('to_user'))`
+  - 作用：禁止用户添加自己为好友。
+- **UniqueConstraint**：
+  - 名称：`unique_friendship_pair`
+  - 字段：`('from_user', 'to_user')`
+  - 作用：保证两个用户之间最多只有一条记录，无论方向如何（业务层通过查询时同时检查正向和反向来确保唯一性，但数据库唯一约束仅针对 (from_user, to_user) 的组合；由于业务逻辑在创建时总是以 from_user=发起方、to_user=接收方 且检查双向已存在记录，因此不会出现重复）。
+- **索引**：
+  - `Index(fields=['from_user', 'status'])`：加速“我发送的请求”及“好友列表（作为发起方）”的查询。
+  - `Index(fields=['to_user', 'status'])`：加速“我收到的请求”及“好友列表（作为接收方）”的查询。
+
+### 3.4 表间关系
+
+`Friendship` 通过两个外键关联到用户模型（`settings.AUTH_USER_MODEL`）：
+- `from_user` 和 `to_user` 均指向同一 User 表，形成同一张表内的多对一关系。
+- 通过 `related_name` 可以方便地从用户对象反向查询：
+  - `user.sent_requests.all()` 获取该用户作为发起方的所有 Friendship。
+  - `user.received_requests.all()` 获取该用户作为接收方的所有 Friendship。
+- 与 `chat` 模块的 `Conversation` 和 `ConversationParticipant` 没有直接的数据库外键约束，但在业务层通过服务方法（如接受好友请求时创建私聊会话）进行关联。
+
+### 3.5 管理后台配置
+
+`FriendshipAdmin` 在 Django Admin 中注册了该模型，并提供以下定制：
+- **列表显示**：`id`, `relation`（自定义展示 `from_user → to_user`）, `from_user`, `to_user`, `status`, `is_friend`（布尔字段，表示是否为 accepted）, `created_at`, `updated_at`。
+- **查询优化**：使用 `list_select_related` 预加载关联用户。
+- **搜索**：支持按 `from_user__username` 和 `to_user__username` 搜索。
+- **过滤**：可按 `status` 和 `created_at` 筛选。
+- **排序**：默认按 `created_at` 降序。
+- **分页**：每页 20 条。
+- **只读字段**：`from_user`, `to_user`, `created_at`, `updated_at` 不可编辑。
+- **权限**：普通管理员只能查看（`has_add_permission` 返回 False），`has_change_permission` 和 `has_delete_permission` 仅超级用户可用。
+- **数据校验**：重写 `save_model`，禁止添加自己为好友。
+- **批量操作**：提供 `mark_as_accepted`（将 selected 中状态为 pending 的请求改为 accepted）和 `mark_as_rejected` 两个 action。
+
+---
+
+## 4. 部署与测试
+
+- **运行环境**：Django 项目，依赖自定义 JWT 工具、`utils` 包。
+- **测试命令**：`python manage.py test friends`
+- **测试覆盖**：包含 20+ 用例，涵盖所有 API 端点、服务层逻辑、权限、数据库约束以及自动私聊创建等关键业务场景。
+- **数据库迁移**：`python manage.py makemigrations` 和 `python manage.py migrate` 会自动创建 `Friendship` 表及约束。
+
+此文档基于当前代码版本生成，后续如有新增接口或模型变更，应同步更新本说明文档。
