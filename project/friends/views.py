@@ -102,6 +102,8 @@ def change_friend_group(req: HttpRequest, friend_id: int):
     except ValueError as e:
         return request_failed(-2, str(e), 400)
 
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 
 # 发送好友请求
 @csrf_exempt
@@ -119,8 +121,57 @@ def send_friend_request(req: HttpRequest):
         return request_failed(-2, "User not found", 400)
 
     try:
-        FriendService.send_request(req.user, to_user)
+        friendship = FriendService.send_request(req.user, to_user)
+
+        # ========== WebSocket 推送通知 ==========
+        channel_layer = get_channel_layer()
+        # 1. 通知接收方
+        group_name_to = f"friend_notifications_{to_user.id}"
+        if friendship.status == 'pending':
+            notif_type = 'new_request'
+            msg = f"{req.user.username} 向你发送了好友请求"
+        elif friendship.status == 'accepted':
+            notif_type = 'request_accepted'
+            msg = f"{req.user.username} 已成为你的好友"
+        else:
+            notif_type = 'request_updated'
+            msg = f"{req.user.username} 更新了好友请求"
+
+        async_to_sync(channel_layer.group_send)(
+            group_name_to,
+            {
+                'type': 'friend_request.notification',
+                'data': {
+                    'request_id': friendship.id,
+                    'from_user_id': req.user.id,
+                    'from_user_name': req.user.username,
+                    'status': friendship.status,
+                    'type': notif_type,
+                    'message': msg,
+                }
+            }
+        )
+
+        # 2. 如果状态变为 accepted（例如反向 pending 自动通过），还需要通知发起方
+        if friendship.status == 'accepted':
+            group_name_from = f"friend_notifications_{req.user.id}"
+            async_to_sync(channel_layer.group_send)(
+                group_name_from,
+                {
+                    'type': 'friend_request.notification',
+                    'data': {
+                        'request_id': friendship.id,
+                        'from_user_id': to_user.id,
+                        'from_user_name': to_user.username,
+                        'status': 'accepted',
+                        'type': 'request_accepted',
+                        'message': f"{to_user.username} 已接受你的好友请求",
+                    }
+                }
+            )
+
         return JsonResponse({"code": 0, "info": "Friend request sent"}, status=202)
+
     except ValueError as e:
         return request_failed(-2, str(e), 400)
 
