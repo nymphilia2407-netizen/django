@@ -5,6 +5,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import Message, Conversation, ConversationParticipant
+# 导入好友服务，用于检查好友关系
+from friends.services.friend_service import FriendService
 
 
 class ChatConsumer(AsyncWebsocketConsumer):
@@ -35,7 +37,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         await self.accept()
 
-        # 初始化推送
         await self.send(text_data=json.dumps({
             "type": "init",
             "data": {
@@ -43,7 +44,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             }
         }))
 
-    # 断开连接
     async def disconnect(self, close_code):
         if hasattr(self, "user_group"):
             await self.channel_layer.group_discard(self.user_group, self.channel_name)
@@ -51,7 +51,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
         for group in getattr(self, "room_groups", []):
             await self.channel_layer.group_discard(group, self.channel_name)
 
-    # 收消息入口
     async def receive(self, text_data):
         try:
             data = json.loads(text_data)
@@ -74,7 +73,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def handle_send_message(self, data):
         conv_id = data.get("conversation_id")
         content = data.get("content")
-
         reply_to_id = data.get("reply_to_id")
         client_id = data.get("client_id")
 
@@ -86,6 +84,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         muted = await self.is_user_muted(conv_id)
         if muted:
             await self.send_error("You are muted in this group")
+            return
+
+        # 私聊会话的好友关系校验
+        is_friend_allowed = await self.check_private_chat_friendship(conv_id)
+        if not is_friend_allowed:
+            await self.send_error("You are not friends with the other user. Cannot send message.")
             return
 
         message = await self.save_message(conv_id, content, reply_to_id)
@@ -146,7 +150,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "data": {"conversation_id": conv_id},
         }))
 
-    # 已读回执
     async def handle_read_message(self, data):
         conv_id = data.get("conversation_id")
         last_read_id = data.get("last_read_message_id")
@@ -176,7 +179,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "data": event.get("payload", {}),
         }))
 
-    # 错误返回
     async def send_error(self, message):
         await self.send(text_data=json.dumps({
             "type": "error",
@@ -203,7 +205,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def is_user_muted(self, conv_id: int) -> bool:
-        """检查用户是否在群中被禁言"""
         try:
             participant = ConversationParticipant.objects.select_related("conversation").get(
                 conversation_id=conv_id,
@@ -212,14 +213,38 @@ class ChatConsumer(AsyncWebsocketConsumer):
         except ConversationParticipant.DoesNotExist:
             return False
 
-        # 只对群聊生效
         if not participant.conversation.is_group:
             return False
 
         if participant.muted_until and participant.muted_until > timezone.now():
             return True
-
         return False
+
+    @database_sync_to_async
+    def check_private_chat_friendship(self, conv_id: int) -> bool:
+        """
+        对于私聊会话，检查当前用户与对方是否为好友。
+        如果不是好友，返回 False，阻止发送消息。
+        群聊直接放行。
+        """
+        try:
+            conversation = Conversation.objects.get(id=conv_id)
+        except Conversation.DoesNotExist:
+            return False
+
+        # 群聊不需要好友检查
+        if conversation.is_group:
+            return True
+
+        # 私聊：获取对方用户
+        participants = list(conversation.participants.exclude(user=self.user))
+        if not participants:
+            # 没有对方（异常情况），不允许发送
+            return False
+        other_user = participants[0].user
+
+        # 调用好友服务检查是否为好友
+        return FriendService.are_friends(self.user, other_user)
 
     @database_sync_to_async
     @transaction.atomic
