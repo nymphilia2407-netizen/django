@@ -46,7 +46,7 @@ def get_friend_list(req: HttpRequest):
             "user_id": item["user"].id,
             "username": item["user"].username,
             "avatar": (item["user"].avatar or ""),
-            "group_name": item["group_name"]
+            "tag": item["tag"]
         }
         for item in friends_data
     ]
