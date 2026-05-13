@@ -60,9 +60,9 @@ class FriendsAPITestCase(TestCase):
 
     def test_get_friend_list_with_friends(self):
         """好友列表返回正确数据（包含分组和头像）"""
-        # 建立双向好友关系
+        # 建立双向好友关系，使用新字段名 from_user_tag / to_user_tag
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted',
-                                  from_user_group='同学', to_user_group='默认分组')
+                                  from_user_tag='同学', to_user_tag='默认分组')
         response = self.client.get('/api/friends/', **self._auth_header(self.jwt_token1))
         print(f"FRIEND LIST: {response.status_code} {response.content}")
         self.assertEqual(response.status_code, 200)
@@ -72,13 +72,13 @@ class FriendsAPITestCase(TestCase):
         self.assertEqual(friend['user_id'], self.user2.id)
         self.assertEqual(friend['username'], self.user2.username)
         self.assertEqual(friend['avatar'], "")
-        self.assertEqual(friend['group_name'], '同学')  # user1 视角的分组
+        self.assertEqual(friend['tag'], '同学')  # 响应字段名改为 tag
 
         # 检查另一方看到的列表
         response2 = self.client.get('/api/friends/', **self._auth_header(self.jwt_token2))
         print(f"FRIEND LIST (user2): {response2.status_code} {response2.content}")
         friend2 = response2.json()['data'][0]
-        self.assertEqual(friend2['group_name'], '默认分组')  # user2 的分组
+        self.assertEqual(friend2['tag'], '默认分组')
 
     # ==================== 发送好友请求 ====================
     def test_send_friend_request_success(self):
@@ -159,7 +159,6 @@ class FriendsAPITestCase(TestCase):
         self.assertEqual(req['from_user']['user_id'], self.user2.id)
         self.assertEqual(req['from_user']['username'], 'user2')
         self.assertEqual(req['from_user']['avatar'], "")
-        # 文档没有要求 created_at，但视图中返回了，可忽略不测
 
     def test_get_received_requests_empty(self):
         """无请求时返回空列表"""
@@ -255,13 +254,13 @@ class FriendsAPITestCase(TestCase):
 
     # ==================== 更改好友分组 ====================
     def test_change_friend_group(self):
-        """修改好友分组成功"""
+        """修改好友分组成功，请求字段使用 tag"""
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted',
-                                  from_user_group='默认分组')
-        new_group = "家人"
+                                  from_user_tag='默认分组')
+        new_tag = "家人"
         response = self.client.put(
             f'/api/friends/{self.user2.id}/group/',
-            data=json.dumps({'group_name': new_group}),
+            data=json.dumps({'tag': new_tag}),   # 字段名改为 tag
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
         )
@@ -269,13 +268,13 @@ class FriendsAPITestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['info'], 'Succeed')
         friendship = Friendship.objects.get(from_user=self.user1, to_user=self.user2)
-        self.assertEqual(friendship.from_user_group, new_group)
+        self.assertEqual(friendship.from_user_tag, new_tag)   # 字段名改为 from_user_tag
 
     def test_change_group_nonexistent_friend(self):
         """修改不存在好友的分组返回 400"""
         response = self.client.put(
             f'/api/friends/{self.user2.id}/group/',
-            data=json.dumps({'group_name': '同学'}),
+            data=json.dumps({'tag': '同学'}),
             content_type='application/json',
             **self._auth_header(self.jwt_token1)
         )
@@ -353,18 +352,18 @@ class FriendsAPITestCase(TestCase):
         )
 
     def test_get_friend_groups(self):
-        """获取好友分组列表"""
-        # 1. 创建不同分组的好友关系
+        """获取好友分组列表（tag 去重）"""
+        # 创建不同 tag 的好友关系，使用新字段名
         Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted',
-                                from_user_group='家人', to_user_group='同事')
+                                from_user_tag='家人', to_user_tag='同事')
         Friendship.objects.create(from_user=self.user1, to_user=self.user3, status='accepted',
-                                from_user_group='同学', to_user_group='同学')
+                                from_user_tag='同学', to_user_tag='同学')
 
-        # 2. 请求分组列表
+        # 请求分组列表
         resp = self.client.get('/api/friends/groups/', **self._auth_header(self.jwt_token1))
         print(f"GROUPS: {resp.status_code} {resp.content}")
-        
-        # 3. 验证状态码和返回数据
+
+        # 验证状态码和返回数据
         self.assertEqual(resp.status_code, 200)
         groups = resp.json()['data']
         self.assertIn('家人', groups)

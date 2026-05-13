@@ -1,6 +1,7 @@
 import json
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from django.db.models import Q
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
@@ -8,6 +9,7 @@ from utils.utils_jwt import check_jwt_token
 
 from django.contrib.auth import get_user_model
 from .services.friend_service import FriendService
+from .models import Friendship
 
 User = get_user_model()
 
@@ -54,7 +56,7 @@ def get_friend_list(req: HttpRequest):
     return request_success(data=data)
 
 
-# 获取我发出的、仍为 pending 的好友请求（用于前端「已发送」状态）
+# 获取我发出的、仍为 pending 的好友请求
 @csrf_exempt
 @CheckRequire
 @jwt_required
@@ -84,7 +86,7 @@ def get_sent_requests(req: HttpRequest):
     return request_success(data=data)
 
 
-# 修改好友分组
+# 修改好友分组（tag）
 @csrf_exempt
 @CheckRequire
 @jwt_required
@@ -92,10 +94,10 @@ def change_friend_group(req: HttpRequest, friend_id: int):
     if req.method != "PUT":
         return BAD_METHOD
 
-    group_name = require(req.json_data, "tag", "string")
+    tag = require(req.json_data, "tag", "string")
 
     try:
-        FriendService.change_group_name(req.user, friend_id, group_name)
+        FriendService.change_group_name(req.user, friend_id, tag)
         return request_success(info="Succeed")
     except ValueError as e:
         return request_failed(-2, str(e), 400)
@@ -198,7 +200,7 @@ def delete_friend(req: HttpRequest, friend_id: int):
         return request_failed(-2, str(e), 400)
 
 
-# 获取好友信息
+# 获取好友信息（包含当前用户对该好友设置的 tag）
 @csrf_exempt
 @jwt_required
 def info_friend(req: HttpRequest, friend_id: int):
@@ -210,6 +212,20 @@ def info_friend(req: HttpRequest, friend_id: int):
     except User.DoesNotExist:
         return request_failed(-2, "User not found", 400)
 
+    # 查询当前用户对该好友设置的分组名（tag）
+    tag = ""
+    friendship = Friendship.objects.filter(
+        status='accepted'
+    ).filter(
+        Q(from_user=req.user, to_user=user) |
+        Q(from_user=user, to_user=req.user)
+    ).first()
+    if friendship:
+        if friendship.from_user == req.user:
+            tag = friendship.from_user_tag
+        else:
+            tag = friendship.to_user_tag
+
     return request_success(data={
         "user_id": user.id,
         "username": user.username,
@@ -217,7 +233,8 @@ def info_friend(req: HttpRequest, friend_id: int):
         "avatar": user.avatar or "",
         "birthday": user.birthday,
         "address": user.address,
-        "signature": user.signature
+        "signature": user.signature,
+        "tag": tag,                     # 修正：返回正确的 tag
     })
 
 
@@ -230,16 +247,13 @@ def friend_requests_dispatch(req: HttpRequest):
         return send_friend_request(req)
     return BAD_METHOD
 
-from django.db.models import Q
-from .models import Friendship
 
 @jwt_required
 def get_friend_groups(req: HttpRequest):
-    """获取当前用户的所有好友分组名称（去重）"""
+    """获取当前用户的所有好友分组名称（tag）去重"""
     if req.method != "GET":
         return BAD_METHOD
 
-    # 获取所有好友关系的 from_user_group 和 to_user_group
     friendships = Friendship.objects.filter(
         Q(from_user=req.user) | Q(to_user=req.user),
         status='accepted'
@@ -248,8 +262,8 @@ def get_friend_groups(req: HttpRequest):
     groups = set()
     for f in friendships:
         if f.from_user_id == req.user.id:
-            groups.add(f.from_user_group)
+            groups.add(f.from_user_tag)
         else:
-            groups.add(f.to_user_group)
+            groups.add(f.to_user_tag)
 
     return request_success(data=sorted(groups))
