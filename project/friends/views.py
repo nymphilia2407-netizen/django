@@ -92,7 +92,7 @@ def change_friend_group(req: HttpRequest, friend_id: int):
     if req.method != "PUT":
         return BAD_METHOD
 
-    group_name = require(req.json_data, "group_name", "string")
+    group_name = require(req.json_data, "tag", "string")
 
     try:
         FriendService.change_group_name(req.user, friend_id, group_name)
