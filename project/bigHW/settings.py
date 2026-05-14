@@ -192,3 +192,7 @@ CACHES = {
         'LOCATION': 'bigHW-default-cache',
     }
 }
+
+import os
+
+ENCRYPTION_KEY = os.getenv('ENCRYPTION_KEY', 'HXfhXNVkHCxaYY8yfyk4NIgZTAcPtAY50pmAgkMEYao=')

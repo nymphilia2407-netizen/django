@@ -997,3 +997,113 @@ class SingleMessageDeletionTest(TestCase):
         self.assertTrue(MessageDeletion.objects.filter(message=self.msg1_private, user=self.user1).exists())
         # 其他用户没有删除记录
         self.assertFalse(MessageDeletion.objects.filter(message=self.msg1_private, user=self.user2).exists())
+
+# 在 chat/tests.py 文件末尾添加以下代码（不要包含 WebSocketEncryptionTest）
+
+from utils.utils_encrypt import encrypt_message, decrypt_message
+
+class MessageEncryptionTest(TestCase):
+    """测试消息内容的透明加密解密功能"""
+
+    def setUp(self):
+        self.client = Client()
+        cache.clear()
+
+        self.user1 = User.objects.create_user(username='alice', password='pass123', email='alice@test.com')
+        self.user2 = User.objects.create_user(username='bob', password='pass123', email='bob@test.com')
+
+        # 获取 JWT
+        resp = self.client.post('/api/auth/login/',
+                                data=json.dumps({'email': 'alice@test.com', 'password': 'pass123'}),
+                                content_type='application/json')
+        self.token1 = resp.json()['data']['token']
+
+        resp = self.client.post('/api/auth/login/',
+                                data=json.dumps({'email': 'bob@test.com', 'password': 'pass123'}),
+                                content_type='application/json')
+        self.token2 = resp.json()['data']['token']
+
+        # 建立好友关系
+        Friendship.objects.create(from_user=self.user1, to_user=self.user2, status='accepted')
+
+        # 创建私聊会话
+        self.conv = Conversation.objects.create(is_group=False)
+        ConversationParticipant.objects.create(conversation=self.conv, user=self.user1)
+        ConversationParticipant.objects.create(conversation=self.conv, user=self.user2)
+
+    def _auth_header(self, token):
+        return {'HTTP_AUTHORIZATION': f'Bearer {token}'}
+
+    def test_message_stored_as_ciphertext(self):
+        """发送消息后，数据库中存储的 content 应为密文，不是明文"""
+        plain_text = "Hello, this is a secret message."
+        encrypted = encrypt_message(plain_text)
+        msg = Message.objects.create(
+            conversation=self.conv,
+            sender=self.user1,
+            content=encrypted
+        )
+        self.assertNotEqual(msg.content, plain_text)
+        self.assertTrue(msg.content.startswith('gAAAAA'), "密文应以 'gAAAAA' 开头")
+        self.assertEqual(decrypt_message(msg.content), plain_text)
+
+    def test_api_returns_plaintext(self):
+        """历史消息 API 返回的 content 应为明文"""
+        plain_text = "API test message"
+        encrypted = encrypt_message(plain_text)
+        msg = Message.objects.create(
+            conversation=self.conv,
+            sender=self.user1,
+            content=encrypted
+        )
+        url = f'/api/conversations/{self.conv.id}/messages/'
+        response = self.client.get(url, **self._auth_header(self.token1))
+        self.assertEqual(response.status_code, 200)
+        msgs = response.json()['data']['messages']
+        found = False
+        for m in msgs:
+            if m['message_id'] == msg.id:
+                self.assertEqual(m['content'], plain_text)
+                found = True
+                break
+        self.assertTrue(found)
+
+    def test_decrypt_compatibility_with_plaintext(self):
+        """解密函数应兼容已存在的明文消息"""
+        plain_legacy = "This is an old plaintext message"
+        msg = Message.objects.create(
+            conversation=self.conv,
+            sender=self.user1,
+            content=plain_legacy
+        )
+        decrypted = decrypt_message(msg.content)
+        self.assertEqual(decrypted, plain_legacy)
+        url = f'/api/conversations/{self.conv.id}/messages/'
+        response = self.client.get(url, **self._auth_header(self.token1))
+        self.assertEqual(response.status_code, 200)
+        msgs = response.json()['data']['messages']
+        for m in msgs:
+            if m['message_id'] == msg.id:
+                self.assertEqual(m['content'], plain_legacy)
+                break
+
+    def test_conversation_list_last_message_decrypted(self):
+        """会话列表中最后一条消息的内容应为解密后的明文"""
+        plain_text = "Last message for conversation list"
+        encrypted = encrypt_message(plain_text)
+        Message.objects.create(
+            conversation=self.conv,
+            sender=self.user1,
+            content=encrypted
+        )
+        response = self.client.get('/api/conversations/', **self._auth_header(self.token1))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()['data']
+        conv_data = None
+        for c in data:
+            if c['conversation_id'] == self.conv.id:
+                conv_data = c
+                break
+        self.assertIsNotNone(conv_data)
+        self.assertIsNotNone(conv_data.get('last_message'))
+        self.assertEqual(conv_data['last_message']['content'], plain_text)

@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from utils.utils_encrypt import decrypt_message
 from utils.utils_request import BAD_METHOD,request_failed,request_success
 from utils.utils_require import CheckRequire,require
 from utils.utils_jwt import check_jwt_token
@@ -72,7 +73,9 @@ def conversation_list(req: HttpRequest):
     data=[]
     for part in user_participations:
         conv=part.conversation
-        last_message_info=conv.messages.order_by('-timestamp').values('content','timestamp').first()
+        last_message_info = conv.messages.order_by('-timestamp').values('content', 'timestamp').first()
+        if last_message_info and last_message_info.get('content'):
+            last_message_info['content'] = decrypt_message(last_message_info['content'])
 
         # 未读：仅统计「他人发送」且尚未越过已读游标的消息；自己发的消息不应计入角标
         lr=part.last_read_message_id
@@ -195,28 +198,25 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         if page_obj==[]:
             messages_data=[]
         else:
-            messages_data=[
+            messages_data = [
                 {
                     "message_id": msg.id,
                     "sender": {
                         "user_id": msg.sender.id,
                         "username": msg.sender.username,
-                        "avatar": getattr(msg.sender,"avatar","") or "",
-                    }
-                    if msg.sender
-                    else None,
-                    "content": msg.content,
+                        "avatar": getattr(msg.sender, "avatar", "") or "",
+                    } if msg.sender else None,
+                    "content": decrypt_message(msg.content) if msg.content else "",   # 解密
                     "timestamp": msg.timestamp.isoformat(),
                     "reply_to": {
                         "message_id": msg.reply_to.id,
                         "sender_username": msg.reply_to.sender.username if msg.reply_to.sender else "Unknown",
-                        "content": msg.reply_to.content
+                        "content": decrypt_message(msg.reply_to.content) if msg.reply_to.content else ""   # 解密回复内容
                     } if msg.reply_to else None,
                     "reply_count": msg.reply_count
                 }
                 for msg in page_obj
             ]
-
         return request_success(data={
             "messages": messages_data,
             "total_pages": total_pages,

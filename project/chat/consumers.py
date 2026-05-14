@@ -5,8 +5,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import Message, Conversation, ConversationParticipant
-# 导入好友服务，用于检查好友关系
 from friends.services.friend_service import FriendService
+from utils.utils_encrypt import encrypt_message, decrypt_message   # 新增导入
 
 
 class ChatConsumer(AsyncWebsocketConsumer):
@@ -97,7 +97,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.send_error("Failed to save message or permission denied")
             return
 
-        # 广播消息
+        # 广播消息（解密后发送给客户端）
         group_name = f"room_{conv_id}"
         await self.channel_layer.group_send(
             group_name,
@@ -111,12 +111,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         "username": self.user.username,
                         "avatar": getattr(self.user, "avatar", None) or "",
                     },
-                    "content": message.content,
+                    "content": decrypt_message(message.content),   # 解密
                     "timestamp": message.timestamp.isoformat(),
                     "reply_to": {
                         "message_id": message.reply_to.id,
                         "sender_username": message.reply_to.sender.username,
-                        "content": message.reply_to.content
+                        "content": decrypt_message(message.reply_to.content)   # 解密回复内容
                     } if message.reply_to else None,
                     "client_id": client_id if client_id else None
                 }
@@ -162,6 +162,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     # 推送到客户端
     async def chat_message(self, event):
+        # event["message"] 已经是解密后的明文，直接发送
         await self.send(text_data=json.dumps({
             "type": "new_message",
             "data": event["message"]
@@ -188,7 +189,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def friend_request_notification(self, event):
         """处理好友请求通知，转发给客户端"""
         await self.send(text_data=json.dumps({
-            "type": "friend_request",           # 这下符合 API 文档了QWQ
+            "type": "friend_request",
             "data": event.get("payload", {})
         }))
 
@@ -274,10 +275,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 except Message.DoesNotExist:
                     pass
 
+            # 加密消息内容
+            encrypted_content = encrypt_message(content)
+
             return Message.objects.create(
                 conversation=conversation,
                 sender=self.user,
-                content=content,
+                content=encrypted_content,   # 存储密文
                 reply_to=reply_to_msg
             )
         except Conversation.DoesNotExist:
