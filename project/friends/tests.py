@@ -370,3 +370,160 @@ class FriendsAPITestCase(TestCase):
         self.assertIn('同学', groups)
         # 不应包含对方的视角分组
         self.assertNotIn('同事', groups)
+
+# 在 friends/tests.py 文件末尾替换为以下内容
+
+import json
+from channels.testing import WebsocketCommunicator
+from channels.db import database_sync_to_async
+from django.test import TestCase, Client
+from django.contrib.auth import get_user_model
+from asgiref.sync import sync_to_async
+from friends.consumers import FriendRequestConsumer
+from friends.services.friend_service import FriendService
+
+User = get_user_model()
+
+
+class FriendRequestWebSocketTest(TestCase):
+    """
+    测试好友请求的 WebSocket 实时通知
+    """
+
+    async def test_friend_request_notification_received(self):
+        """用户 B 在线时，收到来自用户 A 的好友请求 WebSocket 通知"""
+        # 创建两个测试用户（使用同步方法）
+        user_a = await sync_to_async(User.objects.create_user)(
+            username='alice', email='alice@test.com', password='pass123'
+        )
+        user_b = await sync_to_async(User.objects.create_user)(
+            username='bob', email='bob@test.com', password='pass123'
+        )
+
+        # 为 user_a 获取 JWT token（通过 HTTP 登录）
+        client = Client()
+        login_resp = await sync_to_async(client.post)(
+            '/api/auth/login/',
+            data=json.dumps({'email': 'alice@test.com', 'password': 'pass123'}),
+            content_type='application/json'
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        token = login_resp.json()['data']['token']
+
+        # 建立用户 B 的 WebSocket 连接
+        communicator = WebsocketCommunicator(
+            FriendRequestConsumer.as_asgi(),
+            path='/ws/friend-requests/'
+        )
+        # 手动注入用户（模拟 JWT 中间件）
+        communicator.scope['user'] = user_b
+        connected, _ = await communicator.connect()
+        self.assertTrue(connected, "WebSocket 连接失败")
+
+        # 用户 A 通过 HTTP 视图发送好友请求
+        response = await sync_to_async(client.post)(
+            '/api/friends/requests/',
+            data=json.dumps({'target_user_id': user_b.id}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}'
+        )
+        self.assertEqual(response.status_code, 202)
+
+        # 等待 WebSocket 消息
+        try:
+            response_msg = await communicator.receive_json_from(timeout=2)
+        except Exception as e:
+            self.fail(f"未收到 WebSocket 消息: {e}")
+
+        # 验证消息格式
+        self.assertEqual(response_msg['type'], 'friend_request')
+        data = response_msg['data']
+        self.assertIn('request_id', data)
+        self.assertEqual(data['from_user_id'], user_a.id)
+        self.assertEqual(data['from_username'], user_a.username)
+
+        await communicator.disconnect()
+
+    async def test_auto_accept_notification_both_sides(self):
+        """双方互相发送好友请求自动成为好友，双方都应收到通知"""
+        user_a = await sync_to_async(User.objects.create_user)(
+            username='carol', email='carol@test.com', password='pass123'
+        )
+        user_b = await sync_to_async(User.objects.create_user)(
+            username='dave', email='dave@test.com', password='pass123'
+        )
+
+        # 为 user_a 和 user_b 获取 token
+        client = Client()
+        login_a = await sync_to_async(client.post)(
+            '/api/auth/login/',
+            data=json.dumps({'email': 'carol@test.com', 'password': 'pass123'}),
+            content_type='application/json'
+        )
+        self.assertEqual(login_a.status_code, 200)
+        token_a = login_a.json()['data']['token']
+
+        login_b = await sync_to_async(client.post)(
+            '/api/auth/login/',
+            data=json.dumps({'email': 'dave@test.com', 'password': 'pass123'}),
+            content_type='application/json'
+        )
+        self.assertEqual(login_b.status_code, 200)
+        token_b = login_b.json()['data']['token']
+
+        # 建立双方 WebSocket 连接
+        comm_a = WebsocketCommunicator(FriendRequestConsumer.as_asgi(), '/ws/friend-requests/')
+        comm_a.scope['user'] = user_a
+        connected_a, _ = await comm_a.connect()
+        self.assertTrue(connected_a)
+
+        comm_b = WebsocketCommunicator(FriendRequestConsumer.as_asgi(), '/ws/friend-requests/')
+        comm_b.scope['user'] = user_b
+        connected_b, _ = await comm_b.connect()
+        self.assertTrue(connected_b)
+
+        # A -> B 发送请求
+        resp1 = await sync_to_async(client.post)(
+            '/api/friends/requests/',
+            data=json.dumps({'target_user_id': user_b.id}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token_a}'
+        )
+        self.assertEqual(resp1.status_code, 202)
+
+        # B -> A 发送请求（自动接受）
+        resp2 = await sync_to_async(client.post)(
+            '/api/friends/requests/',
+            data=json.dumps({'target_user_id': user_a.id}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token_b}'
+        )
+        self.assertEqual(resp2.status_code, 202)
+
+        # 收集双方收到的消息（可能有多条，我们取任意一条 friend_request 类型）
+        msgs_a = []
+        msgs_b = []
+
+        # 尝试接收最多 2 秒内的消息
+        for _ in range(3):  # 最多尝试 3 次
+            try:
+                msg = await comm_a.receive_json_from(timeout=1)
+                msgs_a.append(msg)
+            except:
+                pass
+            try:
+                msg = await comm_b.receive_json_from(timeout=1)
+                msgs_b.append(msg)
+            except:
+                pass
+            if any(m.get('type') == 'friend_request' for m in msgs_a) and \
+               any(m.get('type') == 'friend_request' for m in msgs_b):
+                break
+
+        self.assertTrue(any(m.get('type') == 'friend_request' for m in msgs_a),
+                        "用户 A 未收到好友请求通知")
+        self.assertTrue(any(m.get('type') == 'friend_request' for m in msgs_b),
+                        "用户 B 未收到好友请求通知")
+
+        await comm_a.disconnect()
+        await comm_b.disconnect()

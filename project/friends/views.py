@@ -144,10 +144,7 @@ def send_friend_request(req: HttpRequest):
                 'data': {
                     'request_id': friendship.id,
                     'from_user_id': req.user.id,
-                    'from_user_name': req.user.username,
-                    'status': friendship.status,
-                    'type': notif_type,
-                    'message': msg,
+                    'from_username': req.user.username,   # 改为 from_username
                 }
             }
         )
