@@ -13,7 +13,7 @@ from utils.utils_request import BAD_METHOD,request_failed,request_success
 from utils.utils_require import CheckRequire,require
 from utils.utils_jwt import check_jwt_token
 
-from .models import Conversation,ConversationParticipant,Message,GroupAnnouncement,GroupInvitation
+from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation, MessageDeletion
 from .ws_notify import broadcast_group_sync
 from friends.services.friend_service import FriendService
 
@@ -157,6 +157,10 @@ def conversation_messages(req: HttpRequest,conv_id: int):
 
         # ---------- 构建查询 ----------
         messages_qs=Message.objects.filter(conversation_id=conv_id,is_deleted=False)
+        
+        # 排除当前用户已删除的消息
+        deleted_msg_ids = MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True)
+        messages_qs = messages_qs.exclude(id__in=deleted_msg_ids)
 
         # 时间筛选（假设 start_time 表示获取该时间及之后的消息）
         if start_time:
@@ -233,6 +237,30 @@ def conversation_messages(req: HttpRequest,conv_id: int):
     
     return BAD_METHOD
 
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def delete_message(req: HttpRequest, conv_id: int, message_id: int):
+    """删除单条消息（仅对自己不可见）"""
+    if req.method != "DELETE":
+        return BAD_METHOD
+
+    # 检查用户是否为会话参与者
+    try:
+        ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403, "Permission denied", status_code=403)
+
+    # 检查消息是否存在且属于该会话
+    try:
+        message = Message.objects.get(id=message_id, conversation_id=conv_id)
+    except Message.DoesNotExist:
+        return request_failed(404, "Message not found", status_code=404)
+
+    # 创建删除记录（如果已存在则忽略，幂等）
+    MessageDeletion.objects.get_or_create(message=message, user=req.user)
+
+    return HttpResponse(status=204)  # 无内容，表示成功
 
 @csrf_exempt
 @CheckRequire

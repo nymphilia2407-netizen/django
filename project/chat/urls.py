@@ -4,7 +4,8 @@ from . import views
 urlpatterns_conversations = [
     path('', views.conversation_list),                           # GET /api/conversations/
     path('<int:conv_id>/settings/', views.conversation_settings), # PUT /api/conversations/<id>/settings/
-    path('<int:conv_id>/messages/', views.conversation_messages), # GET|DELETE /api/conversations/<id>/messages/
+    path('<int:conv_id>/messages/<int:message_id>/', views.delete_message),  # DELETE 单条消息（新增）
+    path('<int:conv_id>/messages/', views.conversation_messages), # GET|DELETE 清空聊天记录
 ]
 
 urlpatterns_groups = [

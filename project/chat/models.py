@@ -59,3 +59,12 @@ class GroupInvitation(models.Model):
 
     class Meta:
         unique_together=('group','invitee')
+
+class MessageDeletion(models.Model):
+    """记录用户删除的消息（仅对自己不可见）"""
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='deletions')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    deleted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('message', 'user')  # 每个用户对每条消息只能删除一次
