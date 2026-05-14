@@ -290,3 +290,33 @@ class ChatConsumer(AsyncWebsocketConsumer):
             user=self.user
         ).update(last_read_message_id=last_message_id)
 
+class FriendNotificationConsumer(AsyncWebsocketConsumer):
+    """
+    专门用于接收好友请求通知的 WebSocket 消费者
+    前端连接地址: ws://domain/ws/friend-notifications/?token=<JWT>
+    """
+
+    async def connect(self):
+        self.user = self.scope.get("user")
+        if not self.user or self.user.is_anonymous:
+            await self.close()
+            return
+
+        # 加入用户个人组（与 ChatConsumer 使用相同的组名）
+        self.user_group = f"user_{self.user.id}"
+        await self.channel_layer.group_add(self.user_group, self.channel_name)
+        await self.accept()
+
+    async def disconnect(self, close_code):
+        if hasattr(self, "user_group"):
+            await self.channel_layer.group_discard(self.user_group, self.channel_name)
+
+    async def friend_request_notification(self, event):
+        """
+        接收来自 group_send 的 friend_request.notification 事件，
+        将其转换为客户端需要的格式并发送。
+        """
+        await self.send(text_data=json.dumps({
+            "type": "friend_request",
+            "data": event.get("payload", {})
+        }))
