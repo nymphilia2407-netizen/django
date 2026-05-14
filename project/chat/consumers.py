@@ -185,6 +185,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "message": message
         }))
 
+    async def friend_request_notification(self, event):
+        """处理好友请求通知，转发给客户端"""
+        await self.send(text_data=json.dumps({
+            "type": "friend_request",           # 这下符合 API 文档了QWQ
+            "data": event.get("payload", {})
+        }))
+
     # ======================
     # 数据库操作
     # ======================
@@ -282,3 +289,4 @@ class ChatConsumer(AsyncWebsocketConsumer):
             conversation_id=conv_id,
             user=self.user
         ).update(last_read_message_id=last_message_id)
+

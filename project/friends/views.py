@@ -3,6 +3,8 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Q
 
+from chat.ws_notify import broadcast_friend_request
+
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
 from utils.utils_jwt import check_jwt_token
@@ -124,45 +126,35 @@ def send_friend_request(req: HttpRequest):
         friendship = FriendService.send_request(req.user, to_user)
 
         # ========== WebSocket 推送通知 ==========
+        from channels.layers import get_channel_layer
+        from asgiref.sync import async_to_sync
         channel_layer = get_channel_layer()
-        # 1. 通知接收方
-        group_name_to = f"friend_notifications_{to_user.id}"
-        if friendship.status == 'pending':
-            notif_type = 'new_request'
-            msg = f"{req.user.username} 向你发送了好友请求"
-        elif friendship.status == 'accepted':
-            notif_type = 'request_accepted'
-            msg = f"{req.user.username} 已成为你的好友"
-        else:
-            notif_type = 'request_updated'
-            msg = f"{req.user.username} 更新了好友请求"
 
+        # 1. 通知接收方（使用 chat 模块的 user_{id} 组）
+        group_name_to = f"user_{to_user.id}"
         async_to_sync(channel_layer.group_send)(
             group_name_to,
             {
-                'type': 'friend_request.notification',
-                'data': {
+                'type': 'friend_request.notification',  # 触发 ChatConsumer.friend_request_notification
+                'payload': {
                     'request_id': friendship.id,
                     'from_user_id': req.user.id,
-                    'from_username': req.user.username,   # 改为 from_username
+                    'from_username': req.user.username,
                 }
             }
         )
 
-        # 2. 如果状态变为 accepted（例如反向 pending 自动通过），还需要通知发起方
+        # 2. 如果状态变为 accepted（例如反向 pending 自动通过），通知发起方
         if friendship.status == 'accepted':
-            group_name_from = f"friend_notifications_{req.user.id}"
+            group_name_from = f"user_{req.user.id}"
             async_to_sync(channel_layer.group_send)(
                 group_name_from,
                 {
                     'type': 'friend_request.notification',
-                    'data': {
+                    'payload': {
                         'request_id': friendship.id,
                         'from_user_id': to_user.id,
-                        'from_user_name': to_user.username,
-                        'status': 'accepted',
-                        'type': 'request_accepted',
-                        'message': f"{to_user.username} 已接受你的好友请求",
+                        'from_username': to_user.username,
                     }
                 }
             )
@@ -171,7 +163,6 @@ def send_friend_request(req: HttpRequest):
 
     except ValueError as e:
         return request_failed(-2, str(e), 400)
-
 
 # 获取收到的请求
 @jwt_required
