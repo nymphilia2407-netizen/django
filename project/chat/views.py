@@ -71,14 +71,19 @@ def conversation_list(req: HttpRequest):
     for part in user_participations:
         conv = part.conversation
 
-        # 最后一条消息（排除已删除）
-        last_message_info = conv.messages.exclude(id__in=deleted_msg_ids).order_by('-timestamp').values('content', 'timestamp').first()
+        # 最后一条消息（排除已删除 + 排除清空时间之前的消息）
+        last_message_qs = conv.messages.exclude(id__in=deleted_msg_ids)
+        if part.deleted_at:
+            last_message_qs = last_message_qs.filter(timestamp__gt=part.deleted_at)
+        last_message_info = last_message_qs.order_by('-timestamp').values('content', 'timestamp').first()
         if last_message_info and last_message_info.get('content'):
             last_message_info['content'] = decrypt_message(last_message_info['content'])
 
-        # 未读消息数（排除已删除的消息）
-        lr = part.last_read_message_id
+        # 未读消息数（排除已删除 + 排除清空时间之前的消息）
         base_qs = conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id).exclude(id__in=deleted_msg_ids)
+        if part.deleted_at:
+            base_qs = base_qs.filter(timestamp__gt=part.deleted_at)
+        lr = part.last_read_message_id
         if lr is not None:
             unread_count = base_qs.filter(id__gt=lr).count()
         else:
@@ -174,6 +179,14 @@ def conversation_messages(req: HttpRequest,conv_id: int):
 
         # 按时间倒序（最新的在前）
         messages_qs=messages_qs.order_by('-timestamp')
+
+        # 在 GET 分支中，构建 messages_qs 之后，添加：
+        try:
+            participant = ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
+            if participant.deleted_at:
+                messages_qs = messages_qs.filter(timestamp__gt=participant.deleted_at)
+        except ConversationParticipant.DoesNotExist:
+            pass
 
         # ---------- 分页 ----------
         from django.core.paginator import Paginator,EmptyPage
