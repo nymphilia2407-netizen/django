@@ -73,7 +73,8 @@ def conversation_list(req: HttpRequest):
     data=[]
     for part in user_participations:
         conv=part.conversation
-        last_message_info = conv.messages.order_by('-timestamp').values('content', 'timestamp').first()
+        deleted_msg_ids = MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True)
+        last_message_info = conv.messages.exclude(id__in=deleted_msg_ids).order_by('-timestamp').values('content', 'timestamp').first()
         if last_message_info and last_message_info.get('content'):
             last_message_info['content'] = decrypt_message(last_message_info['content'])
 
