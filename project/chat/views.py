@@ -59,34 +59,32 @@ def jwt_required(view_func):
 @CheckRequire
 @jwt_required
 def conversation_list(req: HttpRequest):
-    if req.method !="GET":
+    if req.method != "GET":
         return BAD_METHOD
 
-    # 获取用户参与的所有会话
-    user_participations=ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
+    user_participations = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
 
-    # 子查询获取每个会话的最后一条消息
-    last_message_subquery=Message.objects.filter(
-        conversation=OuterRef('conversation_id')
-    ).order_by('-timestamp').values('content','timestamp')[:1]
+    # 提前获取当前用户所有已删除消息的 ID 集合（避免循环内重复查询）
+    deleted_msg_ids = set(MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True))
 
-    data=[]
+    data = []
     for part in user_participations:
-        conv=part.conversation
-        deleted_msg_ids = MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True)
+        conv = part.conversation
+
+        # 最后一条消息（排除已删除）
         last_message_info = conv.messages.exclude(id__in=deleted_msg_ids).order_by('-timestamp').values('content', 'timestamp').first()
         if last_message_info and last_message_info.get('content'):
             last_message_info['content'] = decrypt_message(last_message_info['content'])
 
-        # 未读：仅统计「他人发送」且尚未越过已读游标的消息；自己发的消息不应计入角标
-        lr=part.last_read_message_id
-        base_qs=conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id)
+        # 未读消息数（排除已删除的消息）
+        lr = part.last_read_message_id
+        base_qs = conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id).exclude(id__in=deleted_msg_ids)
         if lr is not None:
-            unread_count=base_qs.filter(id__gt=lr).count()
+            unread_count = base_qs.filter(id__gt=lr).count()
         else:
-            unread_count=base_qs.count()
+            unread_count = base_qs.count()
 
-        conv_data={
+        conv_data = {
             "conversation_id": conv.id,
             "type": "group" if conv.is_group else "private",
             "is_pinned": part.is_pinned,
@@ -96,14 +94,13 @@ def conversation_list(req: HttpRequest):
         }
 
         if conv.is_group:
-            conv_data["name"]=conv.name
-            conv_data["avatar"]=conv.avatar if hasattr(conv,'avatar') else ""
+            conv_data["name"] = conv.name
+            conv_data["avatar"] = conv.avatar if hasattr(conv, 'avatar') else ""
         else:
             other_part = conv.participants.exclude(user=req.user).first()
             if other_part is None:
                 continue
             other_user = other_part.user
-            # 私聊会话：如果双方不是好友，则不显示
             if not FriendService.are_friends(req.user, other_user):
                 continue
             conv_data["name"] = other_user.username
@@ -112,9 +109,7 @@ def conversation_list(req: HttpRequest):
 
         data.append(conv_data)
 
-    # 根据置顶和最后消息时间排序（时间键须同类可比，见 _conversation_list_sort_key）
-    data.sort(key=_conversation_list_sort_key,reverse=True)
-
+    data.sort(key=_conversation_list_sort_key, reverse=True)
     return request_success(data=data)
 
 
