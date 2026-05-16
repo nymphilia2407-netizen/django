@@ -75,6 +75,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         content = data.get("content")
         reply_to_id = data.get("reply_to_id")
         client_id = data.get("client_id")
+        mentioned_user_ids = data.get("mentioned_user_ids", [])   # 新增：被@的用户ID列表
 
         if not all([conv_id, content]):
             await self.send_error("Missing conversation_id or content")
@@ -92,12 +93,39 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.send_error("You are not friends with the other user. Cannot send message.")
             return
 
-        message = await self.save_message(conv_id, content, reply_to_id)
+        # 保存消息（传入 mentioned_user_ids）
+        message = await self.save_message(conv_id, content, reply_to_id, mentioned_user_ids)
         if not message:
             await self.send_error("Failed to save message or permission denied")
             return
 
-        # 广播消息（解密后发送给客户端）
+        # 处理被@的用户：发送实时提醒 + 记录离线提醒
+        if mentioned_user_ids:
+            # 获取当前会话所有成员ID（用于验证，可选）
+            participants = await self.get_conversation_participants(conv_id)
+            for uid in set(mentioned_user_ids):
+                if uid == self.user.id:
+                    continue  # 不发给自己
+                # 1. 尝试发送实时提醒（如果用户在线，会通过 user_{uid} 组收到）
+                await self.channel_layer.group_send(
+                    f"user_{uid}",
+                    {
+                        "type": "mention_notification",
+                        "payload": {
+                            "message_id": message.id,
+                            "conversation_id": conv_id,
+                            "from_user_id": self.user.id,
+                            "from_username": self.user.username,
+                            "content_preview": decrypt_message(message.content)[:50],
+                            "timestamp": message.timestamp.isoformat(),
+                            "mentioned_users": mentioned_user_ids,
+                        }
+                    }
+                )
+                # 2. 记录离线提醒（即使用户在线也记录，登录时拉取未读的@提醒）
+                await self.save_offline_mention(uid, message)
+
+        # 广播消息（增加 mentioned_users 字段）
         group_name = f"room_{conv_id}"
         await self.channel_layer.group_send(
             group_name,
@@ -111,14 +139,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         "username": self.user.username,
                         "avatar": getattr(self.user, "avatar", None) or "",
                     },
-                    "content": decrypt_message(message.content),   # 解密
+                    "content": decrypt_message(message.content),
                     "timestamp": message.timestamp.isoformat(),
                     "reply_to": {
                         "message_id": message.reply_to.id,
                         "sender_username": message.reply_to.sender.username,
-                        "content": decrypt_message(message.reply_to.content)   # 解密回复内容
+                        "content": decrypt_message(message.reply_to.content)
                     } if message.reply_to else None,
-                    "client_id": client_id if client_id else None
+                    "client_id": client_id if client_id else None,
+                    "mentioned_users": mentioned_user_ids,   # 新增：让群内所有人知道谁被@了
                 }
             }
         )
@@ -193,6 +222,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "data": event.get("payload", {})
         }))
 
+    async def mention_notification(self, event):
+        """发送 @ 提醒给客户端"""
+        await self.send(text_data=json.dumps({
+            "type": "mention",
+            "data": event.get("payload", {})
+        }))
+
     # ======================
     # 数据库操作
     # ======================
@@ -256,7 +292,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     @transaction.atomic
-    def save_message(self, conv_id, content, reply_to_id):
+    def save_message(self, conv_id, content, reply_to_id, mentioned_user_ids):
         try:
             if not ConversationParticipant.objects.filter(conversation_id=conv_id, user=self.user).exists():
                 return None
@@ -282,10 +318,20 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 conversation=conversation,
                 sender=self.user,
                 content=encrypted_content,   # 存储密文
-                reply_to=reply_to_msg
+                reply_to=reply_to_msg,
+                mentioned_users=mentioned_user_ids
             )
         except Conversation.DoesNotExist:
             return None
+        
+    @database_sync_to_async
+    def save_offline_mention(self, user_id, message):
+        from .models import OfflineMention
+        OfflineMention.objects.get_or_create(user_id=user_id, message=message)
+
+    @database_sync_to_async
+    def get_conversation_participants(self, conv_id):
+        return list(ConversationParticipant.objects.filter(conversation_id=conv_id).values_list('user_id', flat=True))
 
     @database_sync_to_async
     def mark_as_read(self, conv_id, last_message_id):

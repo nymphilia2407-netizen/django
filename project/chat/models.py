@@ -1,5 +1,6 @@
 from django.db import models
 from django.conf import settings
+from django.db.models import JSONField
 
 class Conversation(models.Model):
     """会话模型 (私聊或群聊)"""
@@ -36,6 +37,7 @@ class Message(models.Model):
     reply_to=models.ForeignKey('self',on_delete=models.SET_NULL,null=True,blank=True,related_name='replies')
     is_deleted=models.BooleanField(default=False) # 逻辑删除
     reply_count=models.PositiveIntegerField(default=0)
+    mentioned_users = JSONField(default=list, blank=True, verbose_name='被@的用户ID列表')
 
 class GroupAnnouncement(models.Model):
     """群公告"""
@@ -68,3 +70,12 @@ class MessageDeletion(models.Model):
 
     class Meta:
         unique_together = ('message', 'user')  # 每个用户对每条消息只能删除一次
+
+class OfflineMention(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='offline_mentions')
+    message = models.ForeignKey(Message, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_read = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-created_at']

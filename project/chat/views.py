@@ -14,7 +14,7 @@ from utils.utils_request import BAD_METHOD,request_failed,request_success
 from utils.utils_require import CheckRequire,require
 from utils.utils_jwt import check_jwt_token
 
-from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation, MessageDeletion
+from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation, MessageDeletion, OfflineMention
 from .ws_notify import broadcast_group_sync
 from friends.services.friend_service import FriendService
 
@@ -870,3 +870,36 @@ def _broadcast_mute_update(conv_id: int,user_id: int,muted_until):
             "muted_until": muted_until.isoformat() if muted_until else None,
         },
     )
+
+@csrf_exempt
+@jwt_required
+def get_unread_mentions(req: HttpRequest):
+    if req.method != "GET":
+        return BAD_METHOD
+    mentions = OfflineMention.objects.filter(user=req.user, is_read=False).select_related('message')
+    data = []
+    for m in mentions:
+        data.append({
+            "mention_id": m.id,
+            "message_id": m.message.id,
+            "conversation_id": m.message.conversation_id,
+            "from_user_id": m.message.sender_id,
+            "from_username": m.message.sender.username,
+            "content_preview": decrypt_message(m.message.content)[:50],
+            "created_at": m.created_at.isoformat(),
+        })
+    return request_success(data=data)
+
+# 标记为已读
+@csrf_exempt
+@jwt_required
+def mark_mention_read(req: HttpRequest, mention_id: int):
+    if req.method != "POST":
+        return BAD_METHOD
+    try:
+        mention = OfflineMention.objects.get(id=mention_id, user=req.user)
+        mention.is_read = True
+        mention.save()
+        return request_success()
+    except OfflineMention.DoesNotExist:
+        return request_failed(404, "Mention not found")
