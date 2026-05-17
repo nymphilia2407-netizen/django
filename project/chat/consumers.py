@@ -94,7 +94,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             return
 
         # 保存消息（传入 mentioned_user_ids）
-        message = await self.save_message(conv_id, content, reply_to_id, mentioned_user_ids)
+        message, reply_to_data = await self.save_message(conv_id, content, reply_to_id, mentioned_user_ids)
         if not message:
             await self.send_error("Failed to save message or permission denied")
             return
@@ -141,11 +141,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     },
                     "content": decrypt_message(message.content),
                     "timestamp": message.timestamp.isoformat(),
-                    "reply_to": {
-                        "message_id": message.reply_to.id,
-                        "sender_username": message.reply_to.sender.username,
-                        "content": decrypt_message(message.reply_to.content)
-                    } if message.reply_to else None,
+                    "reply_to": reply_to_data,
                     "client_id": client_id if client_id else None,
                     "mentioned_users": mentioned_user_ids,   # 新增：让群内所有人知道谁被@了
                 }
@@ -295,11 +291,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
     def save_message(self, conv_id, content, reply_to_id, mentioned_user_ids):
         try:
             if not ConversationParticipant.objects.filter(conversation_id=conv_id, user=self.user).exists():
-                return None
+                return None, None
 
             conversation = Conversation.objects.get(id=conv_id)
 
             reply_to_msg = None
+            reply_to_data = None
             if reply_to_id:
                 try:
                     reply_to_msg = Message.objects.select_for_update().get(
@@ -308,21 +305,27 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     )
                     reply_to_msg.reply_count += 1
                     reply_to_msg.save()
+                    reply_to_data = {
+                        'message_id': reply_to_msg.id,
+                        'sender_username': reply_to_msg.sender.username,
+                        'content': decrypt_message(reply_to_msg.content),
+                    }
                 except Message.DoesNotExist:
                     pass
 
             # 加密消息内容
             encrypted_content = encrypt_message(content)
 
-            return Message.objects.create(
+            message = Message.objects.create(
                 conversation=conversation,
                 sender=self.user,
                 content=encrypted_content,   # 存储密文
                 reply_to=reply_to_msg,
                 mentioned_users=mentioned_user_ids
             )
+            return message, reply_to_data
         except Conversation.DoesNotExist:
-            return None
+            return None, None
         
     @database_sync_to_async
     def save_offline_mention(self, user_id, message):
