@@ -10,6 +10,11 @@ urlpatterns_conversations = [
     path('<int:conv_id>/messages/', views.conversation_messages), # GET|DELETE 清空聊天记录
 ]
 
+urlpatterns_user = [
+    path('invitations/', views.my_invitations),                   # GET /api/user/invitations/
+    path('invitations/<int:invitation_id>/', views.respond_to_invitation),  # PUT|PATCH /api/user/invitations/<id>/
+]
+
 urlpatterns_groups = [
     path('', views.group_manage),                                # GET, POST /api/groups/
     path('<int:group_id>/avatar/', views.group_avatar),          # PUT /api/groups/<id>/avatar/

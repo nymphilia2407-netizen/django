@@ -1,6 +1,7 @@
 from django.db import models
 from django.conf import settings
 from django.db.models import JSONField
+from django.utils import timezone
 
 class Conversation(models.Model):
     """会话模型 (私聊或群聊)"""
@@ -24,6 +25,7 @@ class ConversationParticipant(models.Model):
     last_read_message_id=models.BigIntegerField(null=True,blank=True)
     muted_until=models.DateTimeField(null=True,blank=True,verbose_name='禁言截止时间')
     deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='清空聊天记录时间')
+    joined_at = models.DateTimeField(default=timezone.now, verbose_name='加入时间')
 
     class Meta:
         unique_together=('conversation','user')

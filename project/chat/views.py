@@ -71,18 +71,22 @@ def conversation_list(req: HttpRequest):
     for part in user_participations:
         conv = part.conversation
 
-        # 最后一条消息（排除已删除 + 排除清空时间之前的消息）
+        # 最后一条消息（排除已删除 + 排除清空时间之前的消息 + 排除入群前消息）
         last_message_qs = conv.messages.exclude(id__in=deleted_msg_ids)
         if part.deleted_at:
             last_message_qs = last_message_qs.filter(timestamp__gt=part.deleted_at)
+        if conv.is_group and part.joined_at:
+            last_message_qs = last_message_qs.filter(timestamp__gte=part.joined_at)
         last_message_info = last_message_qs.order_by('-timestamp').values('content', 'timestamp').first()
         if last_message_info and last_message_info.get('content'):
             last_message_info['content'] = decrypt_message(last_message_info['content'])
 
-        # 未读消息数（排除已删除 + 排除清空时间之前的消息）
+        # 未读消息数（排除已删除 + 排除清空时间之前的消息 + 排除入群前消息）
         base_qs = conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id).exclude(id__in=deleted_msg_ids)
         if part.deleted_at:
             base_qs = base_qs.filter(timestamp__gt=part.deleted_at)
+        if conv.is_group and part.joined_at:
+            base_qs = base_qs.filter(timestamp__gte=part.joined_at)
         lr = part.last_read_message_id
         if lr is not None:
             unread_count = base_qs.filter(id__gt=lr).count()
@@ -182,9 +186,13 @@ def conversation_messages(req: HttpRequest,conv_id: int):
 
         # 在 GET 分支中，构建 messages_qs 之后，添加：
         try:
-            participant = ConversationParticipant.objects.get(conversation_id=conv_id, user=req.user)
+            participant = ConversationParticipant.objects.select_related('conversation').get(
+                conversation_id=conv_id, user=req.user
+            )
             if participant.deleted_at:
                 messages_qs = messages_qs.filter(timestamp__gt=participant.deleted_at)
+            if participant.conversation.is_group and participant.joined_at:
+                messages_qs = messages_qs.filter(timestamp__gte=participant.joined_at)
         except ConversationParticipant.DoesNotExist:
             pass
 
@@ -574,21 +582,35 @@ def group_members(req: HttpRequest,group_id: int):
         body=json.loads(req.body.decode("utf-8"))
         user_ids=require(body,"user_ids","list")
         if user_part.role in ['owner','admin']:                     # 群主/管理员直邀入群
+            latest_msg = Message.objects.filter(conversation_id=group_id).order_by('-id').first()
+            read_msg_id = latest_msg.id if latest_msg else 0
             joined=[]
+            joined_ids=[]
             for uid in user_ids:
                 try:
                     invitee=User.objects.get(id=uid)
                 except User.DoesNotExist:
                     continue
-                # 已为成员则跳过
                 if ConversationParticipant.objects.filter(conversation_id=group_id,user=invitee).exists():
                     continue
-                # 若存在待处理邀请，将其标记为 accepted 并移除邀请记录（也可直接删除，此处直接接受）
                 GroupInvitation.objects.filter(group_id=group_id,invitee=invitee,status='pending').update(status='accepted')
-                # 直接创建参与者
-                ConversationParticipant.objects.get_or_create(conversation_id=group_id,user=invitee,defaults={'role':'member'})
+                ConversationParticipant.objects.get_or_create(conversation_id=group_id,user=invitee,defaults={'role':'member','last_read_message_id': read_msg_id})
                 joined.append(invitee.username)
+                joined_ids.append(invitee.id)
             if joined:
+                conv = Conversation.objects.get(id=group_id)
+                member_ids = list(
+                    ConversationParticipant.objects.filter(conversation_id=group_id)
+                    .values_list('user_id', flat=True)
+                )
+                broadcast_group_sync(member_ids, {
+                    "action": "member_joined",
+                    "conversation_id": group_id,
+                    "group_name": conv.name or '',
+                    "joined_usernames": joined,
+                    "joined_user_ids": joined_ids,
+                    "operator_username": req.user.username,
+                })
                 return request_success(info=f"Users joined: {','.join(joined)}")
             else:
                 return request_success(info="No new users to add")
@@ -599,10 +621,8 @@ def group_members(req: HttpRequest,group_id: int):
                     invitee=User.objects.get(id=uid)
                 except User.DoesNotExist:
                     continue
-                # 已是成员则跳过
                 if ConversationParticipant.objects.filter(conversation_id=group_id,user=invitee).exists():
                     continue
-                # 检查是否已有待处理邀请
                 inv,created=GroupInvitation.objects.get_or_create(
                     group_id=group_id,
                     invitee=invitee,
@@ -611,6 +631,23 @@ def group_members(req: HttpRequest,group_id: int):
                 if created:
                     invitation_ids.append(inv.id)
             if invitation_ids:
+                admin_ids = list(
+                    ConversationParticipant.objects.filter(
+                        conversation_id=group_id, role__in=['owner', 'admin']
+                    ).values_list('user_id', flat=True)
+                )
+                invitee_ids = [
+                    inv.invitee_id for inv in GroupInvitation.objects.filter(id__in=invitation_ids)
+                ]
+                all_target_ids = list(dict.fromkeys(admin_ids + invitee_ids))
+                conv = Conversation.objects.get(id=group_id)
+                broadcast_group_sync(all_target_ids, {
+                    "action": "invitation_pending",
+                    "conversation_id": group_id,
+                    "group_name": conv.name or '',
+                    "inviter_username": req.user.username,
+                    "invitee_user_ids": invitee_ids,
+                })
                 return JsonResponse(
                     {"code":0,"info":"Invitations pending review","data":{"invitation_ids":invitation_ids}}
                 )
@@ -731,8 +768,26 @@ def process_invitation(req: HttpRequest,group_id: int,invitation_id: int):
     if action=='accept':
         invitation.status='accepted'
         invitation.save()
-        # 将被邀请者加入群
-        ConversationParticipant.objects.get_or_create(conversation_id=group_id,user=invitation.invitee,defaults={'role': 'member'})
+        latest_msg = Message.objects.filter(conversation_id=group_id).order_by('-id').first()
+        read_msg_id = latest_msg.id if latest_msg else 0
+        ConversationParticipant.objects.get_or_create(
+            conversation_id=group_id,
+            user=invitation.invitee,
+            defaults={'role': 'member', 'last_read_message_id': read_msg_id},
+        )
+        member_ids = list(
+            ConversationParticipant.objects.filter(conversation_id=group_id)
+            .values_list('user_id', flat=True)
+        )
+        conv = Conversation.objects.get(id=group_id)
+        broadcast_group_sync(member_ids, {
+            "action": "member_joined",
+            "conversation_id": group_id,
+            "group_name": conv.name or '',
+            "joined_usernames": [invitation.invitee.username],
+            "joined_user_ids": [invitation.invitee.id],
+            "operator_username": req.user.username,
+        })
         return request_success(info="Invitation accepted,user joined group.")
     elif action=='reject':
         invitation.status='rejected'
@@ -903,3 +958,83 @@ def mark_mention_read(req: HttpRequest, mention_id: int):
         return request_success()
     except OfflineMention.DoesNotExist:
         return request_failed(404, "Mention not found")
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def my_invitations(req: HttpRequest):
+    if req.method != 'GET':
+        return BAD_METHOD
+
+    invitations = GroupInvitation.objects.filter(
+        invitee=req.user,
+        status='pending'
+    ).select_related('inviter', 'group').order_by('-created_at')
+
+    data = [
+        {
+            "invitation_id": inv.id,
+            "group": {
+                "group_id": inv.group.id,
+                "group_name": inv.group.name or '',
+                "member_count": inv.group.participants.count(),
+            },
+            "inviter": {
+                "user_id": inv.inviter.id,
+                "username": inv.inviter.username,
+                "avatar": getattr(inv.inviter, "avatar", "") or "",
+            },
+            "created_at": inv.created_at.isoformat(),
+        }
+        for inv in invitations
+    ]
+    return request_success(data=data)
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def respond_to_invitation(req: HttpRequest, invitation_id: int):
+    if req.method not in ['PUT', 'PATCH']:
+        return BAD_METHOD
+
+    try:
+        invitation = GroupInvitation.objects.select_for_update().get(
+            id=invitation_id,
+            invitee=req.user,
+            status='pending'
+        )
+    except GroupInvitation.DoesNotExist:
+        return request_failed(404, "Invitation not found or already processed.", status_code=404)
+
+    body = json.loads(req.body.decode("utf-8"))
+    action = require(body, "action", "string")
+
+    if action == 'accept':
+        invitation.status = 'accepted'
+        invitation.save()
+        latest_msg = Message.objects.filter(conversation=invitation.group).order_by('-id').first()
+        read_msg_id = latest_msg.id if latest_msg else 0
+        ConversationParticipant.objects.get_or_create(
+            conversation=invitation.group,
+            user=req.user,
+            defaults={'role': 'member', 'last_read_message_id': read_msg_id}
+        )
+        member_ids = list(
+            ConversationParticipant.objects.filter(conversation=invitation.group)
+            .values_list('user_id', flat=True)
+        )
+        broadcast_group_sync(member_ids, {
+            "action": "member_joined",
+            "conversation_id": invitation.group.id,
+            "group_name": invitation.group.name or '',
+            "joined_usernames": [req.user.username],
+            "joined_user_ids": [req.user.id],
+            "operator_username": req.user.username,
+        })
+        return request_success(info="Invitation accepted, you have joined the group.")
+    elif action == 'reject':
+        invitation.status = 'rejected'
+        invitation.save()
+        return request_success(info="Invitation rejected.")
+    else:
+        return request_failed(-2, "Invalid action, must be 'accept' or 'reject'.", status_code=400)

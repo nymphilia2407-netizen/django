@@ -7,7 +7,7 @@ def health_check(request):
     return HttpResponse("OK")
 
 from users.urls import urlpatterns_auth, urlpatterns_users
-from chat.urls import urlpatterns_conversations, urlpatterns_groups
+from chat.urls import urlpatterns_conversations, urlpatterns_groups, urlpatterns_user
 
 urlpatterns = [
     path('', health_check),
@@ -18,4 +18,5 @@ urlpatterns = [
     path('api/friends/', include('friends.urls')),
     path('api/conversations/', include(urlpatterns_conversations)),
     path('api/groups/', include(urlpatterns_groups)),
+    path('api/user/', include(urlpatterns_user)),
 ]
