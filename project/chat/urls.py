@@ -4,6 +4,7 @@ from . import views
 urlpatterns_conversations = [
     path('mentions/unread/', views.get_unread_mentions),          # GET /api/conversations/mentions/unread/
     path('mentions/<int:mention_id>/read/', views.mark_mention_read),  # POST /api/conversations/mentions/<id>/read/
+    path('messages/search/', views.search_messages),             # GET /api/conversations/messages/search/?q=keyword
     path('', views.conversation_list),                           # GET /api/conversations/
     path('<int:conv_id>/settings/', views.conversation_settings), # PUT /api/conversations/<id>/settings/
     path('<int:conv_id>/messages/<int:message_id>/', views.delete_message),  # DELETE 单条消息（新增）

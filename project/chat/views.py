@@ -1038,3 +1038,81 @@ def respond_to_invitation(req: HttpRequest, invitation_id: int):
         return request_success(info="Invitation rejected.")
     else:
         return request_failed(-2, "Invalid action, must be 'accept' or 'reject'.", status_code=400)
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def search_messages(req: HttpRequest):
+    if req.method != 'GET':
+        return BAD_METHOD
+
+    keyword = req.GET.get('q', '').strip()
+    if not keyword:
+        return request_failed(-2, "Missing search keyword", status_code=400)
+
+    page = int(req.GET.get('page', 1))
+    page_size = int(req.GET.get('page_size', 20))
+
+    participant_convs = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
+
+    conv_info = {}
+    conv_filters = {}
+    for p in participant_convs:
+        conv = p.conversation
+        conv_info[conv.id] = {
+            'name': conv.name or '',
+            'is_group': conv.is_group,
+        }
+        conv_filters[conv.id] = {
+            'deleted_at': p.deleted_at,
+            'joined_at': p.joined_at if conv.is_group else None,
+        }
+
+    deleted_msg_ids = set(MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True))
+
+    messages_qs = Message.objects.filter(
+        conversation_id__in=list(conv_info.keys()),
+        is_deleted=False,
+    ).exclude(id__in=deleted_msg_ids).select_related('sender', 'conversation').order_by('-timestamp')
+
+    keyword_lower = keyword.lower()
+    results = []
+
+    for msg in messages_qs:
+        f = conv_filters.get(msg.conversation_id)
+        if f:
+            if f['deleted_at'] and msg.timestamp <= f['deleted_at']:
+                continue
+            if f['joined_at'] and msg.timestamp < f['joined_at']:
+                continue
+
+        decrypted = decrypt_message(msg.content) if msg.content else ''
+        if keyword_lower not in decrypted.lower():
+            continue
+
+        if msg.sender is None:
+            continue
+
+        info = conv_info.get(msg.conversation_id, {})
+        results.append({
+            "message_id": msg.id,
+            "conversation_id": msg.conversation_id,
+            "conversation_name": info.get('name', ''),
+            "sender": {
+                "user_id": msg.sender.id,
+                "username": msg.sender.username,
+                "avatar": getattr(msg.sender, "avatar", "") or "",
+            },
+            "content": decrypted[:200],
+            "timestamp": msg.timestamp.isoformat(),
+        })
+
+    total = len(results)
+    start = (page - 1) * page_size
+    end = start + page_size
+    paged_results = results[start:end]
+
+    return request_success(data={
+        "results": paged_results,
+        "total": total,
+    })
