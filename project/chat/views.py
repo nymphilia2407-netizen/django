@@ -105,6 +105,7 @@ def conversation_list(req: HttpRequest):
         if conv.is_group:
             conv_data["name"] = conv.name
             conv_data["avatar"] = conv.avatar if hasattr(conv, 'avatar') else ""
+            conv_data["member_count"] = conv.participants.count()
         else:
             other_part = conv.participants.exclude(user=req.user).first()
             if other_part is None:

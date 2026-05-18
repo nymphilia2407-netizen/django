@@ -390,6 +390,7 @@
                 "type": "group",
                 "name": "技术交流群",
                 "avatar": "...",
+                "member_count": "3",
                 "last_message": {
                     "content": "收到！",
                     "timestamp": "..."
