@@ -160,6 +160,7 @@ def conversation_messages(req: HttpRequest,conv_id: int):
     if req.method=="GET":
         # ---------- 解析查询参数 ----------
         start_time=req.GET.get('start_time')          # ISO时间字符串
+        end_time=req.GET.get('end_time')              # ISO时间字符串
         sender_id=req.GET.get('sender_id')            # 可传数字
         page=int(req.GET.get('page',1))              # 默认第1页
         page_size=int(req.GET.get('page_size',20))   # 默认每页20条
@@ -174,6 +175,8 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         # 时间筛选（假设 start_time 表示获取该时间及之后的消息）
         if start_time:
             messages_qs=messages_qs.filter(timestamp__gte=start_time)
+        if end_time:
+            messages_qs=messages_qs.filter(timestamp__lt=end_time)
 
         # 发送者筛选
         if sender_id:
