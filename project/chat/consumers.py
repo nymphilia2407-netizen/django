@@ -309,6 +309,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         'message_id': reply_to_msg.id,
                         'sender_username': reply_to_msg.sender.username,
                         'content': decrypt_message(reply_to_msg.content),
+                        'reply_count': reply_to_msg.reply_count,
                     }
                 except Message.DoesNotExist:
                     pass
