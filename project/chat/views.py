@@ -559,6 +559,8 @@ def group_detail(req: HttpRequest,group_id: int):
         ],
         "announcements": [
             {
+                "id": a.id,
+                "author_id": a.author_id,
                 "author_username": a.author.username if a.author else "Unknown",
                 "content": a.content,
                 "created_at": a.created_at.isoformat()
@@ -739,6 +741,35 @@ def group_announcements(req: HttpRequest,group_id: int):
         content=content
     )
     return JsonResponse({"code": 0,"info": "Announcement published"},status=201)
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def group_announcement_detail(req: HttpRequest, group_id: int, announcement_id: int):
+    try:
+        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+        if user_part.role not in ['owner', 'admin']:
+            return request_failed(3, "Permission denied", status_code=403)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403, "You are not in this group.", status_code=403)
+
+    try:
+        announcement = GroupAnnouncement.objects.get(id=announcement_id, conversation_id=group_id)
+    except GroupAnnouncement.DoesNotExist:
+        return request_failed(404, "Announcement not found", status_code=404)
+
+    if req.method == 'PUT':
+        body = json.loads(req.body.decode("utf-8"))
+        content = require(body, "content", "string")
+        announcement.content = content
+        announcement.save(update_fields=['content'])
+        return request_success(info="Announcement updated")
+
+    if req.method == 'DELETE':
+        announcement.delete()
+        return request_success(info="Announcement deleted")
+
+    return BAD_METHOD
 
 
 # 审核群邀请

@@ -92,6 +92,8 @@ def serialize_group_detail(conv: Conversation, current_user_id: int) -> dict:
         ],
         'announcements': [
             {
+                'id': a.id,
+                'author_id': a.author_id,
                 'author_username': a.author.username if a.author else 'Unknown',
                 'content': a.content,
                 'created_at': a.created_at.isoformat(),
