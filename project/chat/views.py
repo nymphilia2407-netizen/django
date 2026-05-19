@@ -631,6 +631,11 @@ def group_members(req: HttpRequest,group_id: int):
                 )
                 if created:
                     invitation_ids.append(inv.id)
+                elif inv.status in ('rejected', 'accepted'):
+                    inv.status = 'pending'
+                    inv.inviter = req.user
+                    inv.save()
+                    invitation_ids.append(inv.id)
             if invitation_ids:
                 admin_ids = list(
                     ConversationParticipant.objects.filter(
