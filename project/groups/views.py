@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_exempt
 from django.core.cache import cache
 
-from chat.models import Conversation, ConversationParticipant
+from chat.models import Conversation, ConversationParticipant, GroupAnnouncement
 from friends.services.friend_service import FriendService
 from utils.utils_jwt import check_jwt_token
 from utils.utils_request import BAD_METHOD, request_failed, request_success
@@ -90,7 +90,14 @@ def serialize_group_detail(conv: Conversation, current_user_id: int) -> dict:
             }
             for m in members
         ],
-        'announcements': [],
+        'announcements': [
+            {
+                'author_username': a.author.username if a.author else 'Unknown',
+                'content': a.content,
+                'created_at': a.created_at.isoformat(),
+            }
+            for a in GroupAnnouncement.objects.filter(conversation=conv).order_by('-created_at')
+        ],
     }
 
 
