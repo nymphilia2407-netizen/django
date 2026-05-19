@@ -893,6 +893,11 @@ def group_mute_member(req: HttpRequest,group_id: int,user_id: int):
         _broadcast_mute_update(conv.id,user_id,target.muted_until,conv.name or '')
         return request_success(info="Unmuted successfully")
 
+    # 设置禁言前：检查是否已有进行中的禁言
+    if target.muted_until and target.muted_until > timezone.now():
+        remaining = int((target.muted_until - timezone.now()).total_seconds() / 60)
+        return request_failed(400, f"该用户已经有正在进行中的禁言（剩余约{remaining}分钟）", status_code=400)
+
     # 设置禁言：解析时间
     try:
         dt=parse_datetime(muted_until)
