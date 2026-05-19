@@ -890,7 +890,7 @@ def group_mute_member(req: HttpRequest,group_id: int,user_id: int):
     if muted_until is None:
         target.muted_until=None
         target.save(update_fields=["muted_until"])
-        _broadcast_mute_update(conv.id,user_id,target.muted_until)
+        _broadcast_mute_update(conv.id,user_id,target.muted_until,conv.name or '')
         return request_success(info="Unmuted successfully")
 
     # 设置禁言：解析时间
@@ -907,11 +907,11 @@ def group_mute_member(req: HttpRequest,group_id: int,user_id: int):
 
     target.muted_until=dt
     target.save(update_fields=["muted_until"])
-    _broadcast_mute_update(conv.id,user_id,target.muted_until)
+    _broadcast_mute_update(conv.id,user_id,target.muted_until,conv.name or '')
 
     return request_success(info="Muted successfully")
 
-def _broadcast_mute_update(conv_id: int,user_id: int,muted_until):
+def _broadcast_mute_update(conv_id: int,user_id: int,muted_until,group_name: str = ''):
     """向群内所有成员广播禁言状态变更"""
     member_ids=list(
         ConversationParticipant.objects.filter(conversation_id=conv_id)
@@ -922,6 +922,7 @@ def _broadcast_mute_update(conv_id: int,user_id: int,muted_until):
         {
             "action": "mute_updated",
             "conversation_id": conv_id,
+            "group_name": group_name,
             "user_id": user_id,
             "muted_until": muted_until.isoformat() if muted_until else None,
         },
