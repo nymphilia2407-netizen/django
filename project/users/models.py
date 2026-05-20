@@ -16,6 +16,7 @@ class User(AbstractUser):
     birthday = models.DateField(null=True, blank=True, verbose_name='生日')
     address = models.CharField(max_length=255, blank=True, verbose_name='住址')
     signature = models.CharField(max_length=255, blank=True, verbose_name='个性签名')
+    phone = models.CharField(max_length=20, blank=True, verbose_name='手机号')
 
 
     # USERNAME_FIELD 指定用于登录的字段

@@ -117,7 +117,8 @@ def user_profile(req: HttpRequest):
             "avatar": user.avatar or "",
             "birthday": user.birthday,
             "address": user.address,
-            "signature": user.signature
+            "signature": user.signature,
+            "phone": user.phone or "",
         })
     
     if req.method == "PUT":
@@ -173,7 +174,11 @@ def user_profile(req: HttpRequest):
         new_signature = body.get("signature")
         if new_signature is not None:
             user.signature = new_signature
-            
+
+        new_phone = body.get("phone")
+        if new_phone is not None:
+            user.phone = new_phone
+
         user.save()
         return JsonResponse({"code": 0, "info": "Profile updated"})
 
