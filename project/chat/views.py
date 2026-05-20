@@ -216,16 +216,22 @@ def conversation_messages(req: HttpRequest,conv_id: int):
             total_pages=paginator.num_pages
 
         # 根据 page_obj 是否为空来准备消息数据
-        if page_obj==[]:
-            messages_data=[]
+        if page_obj == []:
+            messages_data = []
+            user_avatars = {}
         else:
-            messages_data = [
-                {
+            # 先构建消息列表（不包含重复的 avatar），同时收集去重的用户头像映射
+            user_avatars = {}
+            messages_data = []
+            for msg in page_obj:
+                if msg.sender:
+                    user_avatars[msg.sender.id] = getattr(msg.sender, "avatar", "") or ""
+
+                messages_data.append({
                     "message_id": msg.id,
                     "sender": {
                         "user_id": msg.sender.id,
                         "username": msg.sender.username,
-                        "avatar": getattr(msg.sender, "avatar", "") or "",
                     } if msg.sender else None,
                     "content": decrypt_message(msg.content) if msg.content else "",   # 解密
                     "timestamp": msg.timestamp.isoformat(),
@@ -235,11 +241,11 @@ def conversation_messages(req: HttpRequest,conv_id: int):
                         "content": decrypt_message(msg.reply_to.content) if msg.reply_to.content else ""   # 解密回复内容
                     } if msg.reply_to else None,
                     "reply_count": msg.reply_count
-                }
-                for msg in page_obj
-            ]
+                })
+
         return request_success(data={
             "messages": messages_data,
+            "user_avatars": user_avatars,
             "total_pages": total_pages,
             "current_page": current_page
         })
