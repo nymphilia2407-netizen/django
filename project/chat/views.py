@@ -559,12 +559,13 @@ def group_detail(req: HttpRequest,group_id: int):
 
     try:
         conv=Conversation.objects.get(id=group_id,is_group=True)
-        ConversationParticipant.objects.get(conversation=conv,user=req.user)
+        user_part=ConversationParticipant.objects.get(conversation=conv,user=req.user)
     except (Conversation.DoesNotExist,ConversationParticipant.DoesNotExist):
         return request_failed(404,"Group not found or permission denied",status_code=404)
 
     members=ConversationParticipant.objects.filter(conversation=conv).select_related('user')
-    announcements=GroupAnnouncement.objects.filter(conversation=conv).order_by('-created_at')
+    announcements=GroupAnnouncement.objects.filter(conversation=conv).select_related('author').order_by('-created_at')
+    latest_announcement=announcements.first()
 
     from django.utils import timezone
     data={
@@ -587,10 +588,14 @@ def group_detail(req: HttpRequest,group_id: int):
                 "author_id": a.author_id,
                 "author_username": a.author.username if a.author else "Unknown",
                 "content": a.content,
-                "created_at": a.created_at.isoformat()
+                "created_at": a.created_at.isoformat(),
+                "updated_at": a.updated_at.isoformat(),
             }
             for a in announcements
-        ]
+        ],
+        "pending_announcement": _serialize_pending_announcement(
+            _resolve_pending_announcement(latest_announcement, user_part)
+        ),
     }
     return request_success(data=data)
 
@@ -759,10 +764,21 @@ def group_announcements(req: HttpRequest,group_id: int):
     body=json.loads(req.body.decode("utf-8"))
     content=require(body,"content","string")
 
-    GroupAnnouncement.objects.create(
+    announcement = GroupAnnouncement.objects.create(
         conversation_id=group_id,
         author=req.user,
         content=content
+    )
+    _mark_announcement_acknowledged(user_part, announcement)
+    _broadcast_announcement_sync(
+        group_id,
+        "announcement_published",
+        author_username=req.user.username,
+        author_user_id=req.user.id,
+        operator_user_id=req.user.id,
+        announcement_id=announcement.id,
+        content=content,
+        created_at=announcement.created_at.isoformat(),
     )
     return JsonResponse({"code": 0,"info": "Announcement published"},status=201)
 
@@ -786,14 +802,74 @@ def group_announcement_detail(req: HttpRequest, group_id: int, announcement_id: 
         body = json.loads(req.body.decode("utf-8"))
         content = require(body, "content", "string")
         announcement.content = content
-        announcement.save(update_fields=['content'])
+        announcement.save()
+        _mark_announcement_acknowledged(user_part, announcement)
+        _broadcast_announcement_sync(
+            group_id,
+            "announcement_updated",
+            author_username=req.user.username,
+            author_user_id=announcement.author_id,
+            operator_user_id=req.user.id,
+            announcement_id=announcement.id,
+            content=content,
+            updated_at=announcement.updated_at.isoformat(),
+        )
         return request_success(info="Announcement updated")
 
     if req.method == 'DELETE':
+        announcement_id = announcement.id
         announcement.delete()
+        _broadcast_announcement_sync(
+            group_id,
+            "announcement_deleted",
+            author_username=req.user.username,
+            announcement_id=announcement_id,
+        )
         return request_success(info="Announcement deleted")
 
     return BAD_METHOD
+
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def group_pending_announcement(req: HttpRequest, group_id: int):
+    if req.method != "GET":
+        return BAD_METHOD
+
+    try:
+        conv = Conversation.objects.get(id=group_id, is_group=True)
+        user_part = ConversationParticipant.objects.get(conversation=conv, user=req.user)
+    except (Conversation.DoesNotExist, ConversationParticipant.DoesNotExist):
+        return request_failed(404, "Group not found or permission denied", status_code=404)
+
+    latest = (
+        GroupAnnouncement.objects.filter(conversation=conv)
+        .select_related('author')
+        .order_by('-created_at', '-id')
+        .first()
+    )
+    pending = _resolve_pending_announcement(latest, user_part)
+    return request_success(data={"pending_announcement": _serialize_pending_announcement(pending)})
+
+
+@csrf_exempt
+@CheckRequire
+@jwt_required
+def acknowledge_announcement(req: HttpRequest, group_id: int, announcement_id: int):
+    if req.method != "POST":
+        return BAD_METHOD
+
+    try:
+        user_part = ConversationParticipant.objects.get(conversation_id=group_id, user=req.user)
+        announcement = GroupAnnouncement.objects.get(id=announcement_id, conversation_id=group_id)
+    except ConversationParticipant.DoesNotExist:
+        return request_failed(403, "You are not in this group.", status_code=403)
+    except GroupAnnouncement.DoesNotExist:
+        return request_failed(404, "Announcement not found", status_code=404)
+
+    _mark_announcement_acknowledged(user_part, announcement)
+    return request_success(info="Announcement acknowledged")
 
 
 # 审核群邀请
@@ -975,6 +1051,65 @@ def group_mute_member(req: HttpRequest,group_id: int,user_id: int):
     _broadcast_mute_update(conv.id,user_id,target.muted_until,conv.name or '')
 
     return request_success(info="Muted successfully")
+
+def _resolve_pending_announcement(latest, participant):
+    if not latest:
+        return None
+    # 公告发布者无需确认
+    if latest.author_id == participant.user_id:
+        return None
+    ack_id = participant.last_acknowledged_announcement_id
+    ack_at = participant.announcement_acknowledged_at
+    if ack_id != latest.id:
+        return latest
+    if ack_at is None:
+        return latest
+    if latest.updated_at > ack_at:
+        return latest
+    return None
+
+
+def _serialize_pending_announcement(announcement):
+    if not announcement:
+        return None
+    return {
+        "id": announcement.id,
+        "author_id": announcement.author_id,
+        "content": announcement.content,
+        "author_username": announcement.author.username if announcement.author else "Unknown",
+        "created_at": announcement.created_at.isoformat(),
+        "updated_at": announcement.updated_at.isoformat(),
+    }
+
+
+def _mark_announcement_acknowledged(participant, announcement):
+    participant.last_acknowledged_announcement_id = announcement.id
+    participant.announcement_acknowledged_at = timezone.now()
+    participant.save(update_fields=['last_acknowledged_announcement_id', 'announcement_acknowledged_at'])
+
+
+def _broadcast_announcement_sync(conv_id: int, action: str, **extra) -> None:
+    """向群内所有成员广播群公告变更"""
+    member_ids = list(
+        ConversationParticipant.objects.filter(conversation_id=conv_id)
+        .values_list("user_id", flat=True)
+    )
+    group_name = ""
+    try:
+        conv = Conversation.objects.only("name").get(id=conv_id)
+        group_name = conv.name or ""
+    except Conversation.DoesNotExist:
+        pass
+    broadcast_group_sync(
+        member_ids,
+        {
+            "action": action,
+            "conversation_id": conv_id,
+            "group_name": group_name,
+            **extra,
+        },
+    )
+
 
 def _broadcast_mute_update(conv_id: int,user_id: int,muted_until,group_name: str = ''):
     """向群内所有成员广播禁言状态变更"""

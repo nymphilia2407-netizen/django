@@ -24,7 +24,9 @@ urlpatterns_groups = [
     path('<int:group_id>/members/', views.group_members),        # POST|DELETE|PUT /api/groups/<id>/members/
     path('<int:group_id>/members/me/', views.group_quit),        # DELETE /api/groups/<id>/members/me/
     path('<int:group_id>/members/<int:user_id>/mute/', views.group_mute_member), # PATCH, PUT /api/groups/<id>/members/<uid>/mute/
+    path('<int:group_id>/announcements/pending/', views.group_pending_announcement), # GET
     path('<int:group_id>/announcements/', views.group_announcements), # POST /api/groups/<id>/announcements/
+    path('<int:group_id>/announcements/<int:announcement_id>/ack/', views.acknowledge_announcement), # POST
     path('<int:group_id>/announcements/<int:announcement_id>/', views.group_announcement_detail), # PUT|DELETE
     path('<int:group_id>/invitations/<int:invitation_id>/', views.process_invitation),
 ]

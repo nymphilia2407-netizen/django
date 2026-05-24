@@ -26,6 +26,8 @@ class ConversationParticipant(models.Model):
     muted_until=models.DateTimeField(null=True,blank=True,verbose_name='禁言截止时间')
     deleted_at = models.DateTimeField(null=True, blank=True, verbose_name='清空聊天记录时间')
     joined_at = models.DateTimeField(default=timezone.now, verbose_name='加入时间')
+    last_acknowledged_announcement_id = models.BigIntegerField(null=True, blank=True, verbose_name='已确认的最新群公告 ID')
+    announcement_acknowledged_at = models.DateTimeField(null=True, blank=True, verbose_name='群公告确认时间')
 
     class Meta:
         unique_together=('conversation','user')
@@ -47,6 +49,7 @@ class GroupAnnouncement(models.Model):
     author=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
     content=models.TextField()
     created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
 
 class GroupInvitation(models.Model):
     """邀请和审核"""
