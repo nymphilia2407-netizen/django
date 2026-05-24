@@ -42,6 +42,8 @@ CLIENT_REQUEST_ID_MAX_LEN=128
 GROUP_CREATE_IDEMPOTENCY_TTL=120
 MAX_MESSAGES_PAGE_SIZE=50
 MAX_SEARCH_PAGE_SIZE=50
+# 搜索最多扫描条数，避免超大库上全表解密导致长时间阻塞
+MAX_SEARCH_MESSAGES_SCAN=8000
 
 
 def _want_include_avatars(req: HttpRequest) -> bool:
@@ -179,7 +181,6 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         sender_id=req.GET.get('sender_id')            # 可传数字
         page=max(1,int(req.GET.get('page',1)))
         page_size=min(max(1,int(req.GET.get('page_size',20))),MAX_MESSAGES_PAGE_SIZE)
-        include_avatars=_want_include_avatars(req)
 
         # ---------- 构建查询 ----------
         messages_qs=Message.objects.filter(conversation_id=conv_id,is_deleted=False)
@@ -236,14 +237,10 @@ def conversation_messages(req: HttpRequest,conv_id: int):
             messages_data = []
             user_avatars = {}
         else:
+            # 头像由群成员/好友接口与 WS 预热，历史列表不再批量附带 user_avatars，避免多用户×4MB 撑爆响应
             user_avatars = {}
             messages_data = []
             for msg in page_obj:
-                if include_avatars and msg.sender:
-                    compact_av = compact_inline_avatar(msg.sender)
-                    if compact_av:
-                        user_avatars[msg.sender.id] = compact_av
-
                 messages_data.append({
                     "message_id": msg.id,
                     "sender": {
@@ -1122,7 +1119,8 @@ def search_messages(req: HttpRequest):
 
     page = max(1, int(req.GET.get('page', 1)))
     page_size = min(max(1, int(req.GET.get('page_size', 20))), MAX_SEARCH_PAGE_SIZE)
-    include_avatars = _want_include_avatars(req)
+    # 搜索永不内联头像；count_total=0 时凑满一页即停止扫描（聊天窗快速搜索）
+    count_total = str(req.GET.get('count_total', '1')).strip().lower() not in ('0', 'false', 'no')
 
     participant_convs = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
 
@@ -1165,8 +1163,15 @@ def search_messages(req: HttpRequest):
     page_end = page_start + page_size
     paged_results = []
     total = 0
+    scanned = 0
+    scan_truncated = False
 
     for msg in messages_qs.iterator(chunk_size=200):
+        scanned += 1
+        if scanned > MAX_SEARCH_MESSAGES_SCAN:
+            scan_truncated = True
+            break
+
         f = conv_filters.get(msg.conversation_id)
         if f:
             if f['deleted_at'] and msg.timestamp <= f['deleted_at']:
@@ -1190,14 +1195,16 @@ def search_messages(req: HttpRequest):
                 "sender": {
                     "user_id": msg.sender.id,
                     "username": msg.sender.username,
-                    "avatar": _sender_avatar_value(msg.sender, include_avatars),
                 },
                 "content": decrypted[:200],
                 "timestamp": msg.timestamp.isoformat(),
             })
+            if not count_total and page == 1 and len(paged_results) >= page_size:
+                break
         total += 1
 
     return request_success(data={
         "results": paged_results,
         "total": total,
+        "scan_truncated": scan_truncated,
     })
