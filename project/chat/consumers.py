@@ -21,21 +21,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.close()
             return
 
-        # 用户级 group（私聊推送）
+        # 用户级 group（私聊推送、@ 提醒、好友请求）
         self.user_group = f"user_{self.user.id}"
         await self.channel_layer.group_add(self.user_group, self.channel_name)
 
-        # 房间级 group（群聊/广播）
+        # 房间级 group 改为 lazy：客户端 subscribe_room 时再加入，避免连接时订阅全部会话
         self.room_groups = []
-        room_ids = await self.get_user_rooms()
-
-        for room_id in room_ids:
-            group_name = f"room_{room_id}"
-            self.room_groups.append(group_name)
-            await self.channel_layer.group_add(
-                group_name,
-                self.channel_name
-            )
 
         await self.accept()
 
@@ -73,6 +64,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 await self.handle_read_message(data.get("data"))
             elif message_type == "subscribe_room":
                 await self.handle_subscribe_room(data.get("data"))
+            elif message_type == "unsubscribe_room":
+                await self.handle_unsubscribe_room(data.get("data"))
             else:
                 await self.send_error("Unknown message type")
         except json.JSONDecodeError:
@@ -187,6 +180,26 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         await self.send(text_data=json.dumps({
             "type": "room_subscribed",
+            "data": {"conversation_id": conv_id},
+        }))
+
+    async def handle_unsubscribe_room(self, data):
+        """离开 room_<id>，减少 channel layer 订阅数"""
+        if not data:
+            return
+
+        try:
+            conv_id = int(data.get("conversation_id"))
+        except (TypeError, ValueError):
+            return
+
+        group_name = f"room_{conv_id}"
+        if group_name in self.room_groups:
+            await self.channel_layer.group_discard(group_name, self.channel_name)
+            self.room_groups.remove(group_name)
+
+        await self.send(text_data=json.dumps({
+            "type": "room_unsubscribed",
             "data": {"conversation_id": conv_id},
         }))
 

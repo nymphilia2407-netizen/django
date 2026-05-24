@@ -106,12 +106,43 @@ WSGI_APPLICATION = 'bigHW.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/4.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# Database: SQLite 本地开发；生产环境设置 DATABASE_URL=postgres://...
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
+if DATABASE_URL:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('POSTGRES_DB', 'chatdb'),
+            'USER': os.getenv('POSTGRES_USER', 'chat'),
+            'PASSWORD': os.getenv('POSTGRES_PASSWORD', ''),
+            'HOST': os.getenv('POSTGRES_HOST', 'localhost'),
+            'PORT': os.getenv('POSTGRES_PORT', '5432'),
+            'CONN_MAX_AGE': int(os.getenv('DB_CONN_MAX_AGE', '600')),
+            'OPTIONS': {
+                'connect_timeout': int(os.getenv('DB_CONNECT_TIMEOUT', '10')),
+            },
+        }
     }
-}
+    if DATABASE_URL.startswith('postgres://') or DATABASE_URL.startswith('postgresql://'):
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(DATABASE_URL)
+            DATABASES['default'].update({
+                'NAME': (parsed.path or '/chatdb').lstrip('/'),
+                'USER': parsed.username or DATABASES['default']['USER'],
+                'PASSWORD': parsed.password or '',
+                'HOST': parsed.hostname or 'localhost',
+                'PORT': str(parsed.port or 5432),
+            })
+        except Exception:
+            pass
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # Password validation
@@ -185,14 +216,23 @@ CORS_ALLOW_HEADERS = [
     'content-type',
 ]
 
-# 群聊创建幂等（client_request_id）等短时缓存；未配置 Redis 时使用进程内缓存
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'bigHW-default-cache',
+# 群聊创建幂等、JWT 用户缓存等；生产环境配置 REDIS_URL 使用 Redis
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'OPTIONS': {
+                'db': int(os.getenv('REDIS_CACHE_DB', '1')),
+            },
+        }
     }
-}
-
-import os
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'bigHW-default-cache',
+        }
+    }
 
 ENCRYPTION_KEY = os.getenv('ENCRYPTION_KEY', 'HXfhXNVkHCxaYY8yfyk4NIgZTAcPtAY50pmAgkMEYao=')

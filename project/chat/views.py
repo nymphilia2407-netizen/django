@@ -265,7 +265,54 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         except ConversationParticipant.DoesNotExist:
             pass
 
-        # ---------- 分页 ----------
+        # ---------- 分页：默认游标分页（无 COUNT）；legacy page>1 仍走 Paginator ----------
+        before_message_id = req.GET.get('before_message_id')
+        use_legacy_page = req.GET.get('page') not in (None, '', '1') and not before_message_id
+
+        if not use_legacy_page:
+            limit = page_size
+            cursor_qs = messages_qs
+            if before_message_id:
+                try:
+                    cursor_qs = cursor_qs.filter(id__lt=int(before_message_id))
+                except (TypeError, ValueError):
+                    return request_failed(-2, "Invalid before_message_id", status_code=400)
+
+            batch = list(cursor_qs.order_by('-timestamp')[: limit + 1])
+            has_more = len(batch) > limit
+            if has_more:
+                batch = batch[:limit]
+
+            user_avatars = {}
+            messages_data = []
+            for msg in batch:
+                messages_data.append({
+                    "message_id": msg.id,
+                    "sender": {
+                        "user_id": msg.sender.id,
+                        "username": msg.sender.username,
+                    } if msg.sender else None,
+                    "content": decrypt_message(msg.content) if msg.content else "",
+                    "timestamp": msg.timestamp.isoformat(),
+                    "reply_to": {
+                        "message_id": msg.reply_to.id,
+                        "sender_username": msg.reply_to.sender.username if msg.reply_to.sender else "Unknown",
+                        "content": decrypt_message(msg.reply_to.content) if msg.reply_to.content else ""
+                    } if msg.reply_to else None,
+                    "reply_count": msg.reply_count
+                })
+
+            oldest_message_id = batch[-1].id if batch else None
+            return request_success(data={
+                "messages": messages_data,
+                "user_avatars": user_avatars,
+                "has_more": has_more,
+                "oldest_message_id": oldest_message_id,
+                "total_pages": 1 if not has_more else 2,
+                "current_page": 1,
+            })
+
+        # ---------- legacy offset 分页（兼容旧客户端） ----------
         from django.core.paginator import Paginator,EmptyPage
 
         paginator=Paginator(messages_qs,page_size)
@@ -308,6 +355,8 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         return request_success(data={
             "messages": messages_data,
             "user_avatars": user_avatars,
+            "has_more": current_page < total_pages,
+            "oldest_message_id": messages_data[-1]["message_id"] if messages_data else None,
             "total_pages": total_pages,
             "current_page": current_page
         })
