@@ -4,6 +4,7 @@ from channels.db import database_sync_to_async
 from django.db import transaction
 from django.utils import timezone
 
+from .avatar_payload import compact_inline_avatar
 from .models import Message, Conversation, ConversationParticipant
 from friends.services.friend_service import FriendService
 from utils.utils_encrypt import encrypt_message, decrypt_message   # 新增导入
@@ -125,6 +126,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 # 2. 记录离线提醒（即使用户在线也记录，登录时拉取未读的@提醒）
                 await self.save_offline_mention(uid, message)
 
+        sender_payload = {
+            "user_id": self.user.id,
+            "username": self.user.username,
+        }
+        sender_avatar = compact_inline_avatar(self.user)
+        if sender_avatar:
+            sender_payload["avatar"] = sender_avatar
+
         # 广播消息（增加 mentioned_users 字段）
         group_name = f"room_{conv_id}"
         await self.channel_layer.group_send(
@@ -134,11 +143,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "message": {
                     "message_id": message.id,
                     "conversation_id": conv_id,
-                    "sender": {
-                        "user_id": self.user.id,
-                        "username": self.user.username,
-                        "avatar": getattr(self.user, "avatar", None) or "",
-                    },
+                    "sender": sender_payload,
                     "content": decrypt_message(message.content),
                     "timestamp": message.timestamp.isoformat(),
                     "reply_to": reply_to_data,

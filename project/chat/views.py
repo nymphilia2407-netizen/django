@@ -14,6 +14,7 @@ from utils.utils_request import BAD_METHOD,request_failed,request_success
 from utils.utils_require import CheckRequire,require
 from utils.utils_jwt import check_jwt_token
 
+from .avatar_payload import compact_inline_avatar
 from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation, MessageDeletion, OfflineMention
 from .ws_notify import broadcast_group_sync
 from friends.services.friend_service import FriendService
@@ -39,6 +40,20 @@ def _conversation_list_sort_key(row: dict):
 MAX_GROUP_AVATAR_LEN=6 * 1024 * 1024
 CLIENT_REQUEST_ID_MAX_LEN=128
 GROUP_CREATE_IDEMPOTENCY_TTL=120
+MAX_MESSAGES_PAGE_SIZE=50
+MAX_SEARCH_PAGE_SIZE=50
+
+
+def _want_include_avatars(req: HttpRequest) -> bool:
+    """GET include_avatars=0|false 时不内联头像（列表/搜索接口）。"""
+    raw=req.GET.get("include_avatars","1")
+    return str(raw).strip().lower() not in ("0","false","no")
+
+
+def _sender_avatar_value(user,include_avatars: bool) -> str:
+    if not include_avatars:
+        return ""
+    return compact_inline_avatar(user)
 
 
 def jwt_required(view_func):
@@ -162,8 +177,9 @@ def conversation_messages(req: HttpRequest,conv_id: int):
         start_time=req.GET.get('start_time')          # ISO时间字符串
         end_time=req.GET.get('end_time')              # ISO时间字符串
         sender_id=req.GET.get('sender_id')            # 可传数字
-        page=int(req.GET.get('page',1))              # 默认第1页
-        page_size=int(req.GET.get('page_size',20))   # 默认每页20条
+        page=max(1,int(req.GET.get('page',1)))
+        page_size=min(max(1,int(req.GET.get('page_size',20))),MAX_MESSAGES_PAGE_SIZE)
+        include_avatars=_want_include_avatars(req)
 
         # ---------- 构建查询 ----------
         messages_qs=Message.objects.filter(conversation_id=conv_id,is_deleted=False)
@@ -220,12 +236,13 @@ def conversation_messages(req: HttpRequest,conv_id: int):
             messages_data = []
             user_avatars = {}
         else:
-            # 先构建消息列表（不包含重复的 avatar），同时收集去重的用户头像映射
             user_avatars = {}
             messages_data = []
             for msg in page_obj:
-                if msg.sender:
-                    user_avatars[msg.sender.id] = getattr(msg.sender, "avatar", "") or ""
+                if include_avatars and msg.sender:
+                    compact_av = compact_inline_avatar(msg.sender)
+                    if compact_av:
+                        user_avatars[msg.sender.id] = compact_av
 
                 messages_data.append({
                     "message_id": msg.id,
@@ -560,6 +577,7 @@ def group_detail(req: HttpRequest,group_id: int):
             {
                 "user_id": m.user.id,
                 "username": m.user.username,
+                "avatar": compact_inline_avatar(m.user),
                 "role": m.role,
                 "muted_until": m.muted_until.isoformat() if m.muted_until else None,
                 "is_muted": (m.muted_until is not None and m.muted_until > timezone.now())
@@ -1102,8 +1120,9 @@ def search_messages(req: HttpRequest):
     if not keyword:
         return request_failed(-2, "Missing search keyword", status_code=400)
 
-    page = int(req.GET.get('page', 1))
-    page_size = int(req.GET.get('page_size', 20))
+    page = max(1, int(req.GET.get('page', 1)))
+    page_size = min(max(1, int(req.GET.get('page_size', 20))), MAX_SEARCH_PAGE_SIZE)
+    include_avatars = _want_include_avatars(req)
 
     participant_convs = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
 
@@ -1111,8 +1130,13 @@ def search_messages(req: HttpRequest):
     conv_filters = {}
     for p in participant_convs:
         conv = p.conversation
+        if conv.is_group:
+            conv_name = conv.name or ''
+        else:
+            other_part = conv.participants.exclude(user=req.user).select_related('user').first()
+            conv_name = other_part.user.username if other_part else ''
         conv_info[conv.id] = {
-            'name': conv.name or '',
+            'name': conv_name,
             'is_group': conv.is_group,
         }
         conv_filters[conv.id] = {
@@ -1120,17 +1144,29 @@ def search_messages(req: HttpRequest):
             'joined_at': p.joined_at if conv.is_group else None,
         }
 
+    conv_ids = list(conv_info.keys())
+    if not conv_ids:
+        return request_success(data={"results": [], "total": 0})
+
     deleted_msg_ids = set(MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True))
 
-    messages_qs = Message.objects.filter(
-        conversation_id__in=list(conv_info.keys()),
-        is_deleted=False,
-    ).exclude(id__in=deleted_msg_ids).select_related('sender', 'conversation').order_by('-timestamp')
+    messages_qs = (
+        Message.objects.filter(
+            conversation_id__in=conv_ids,
+            is_deleted=False,
+        )
+        .exclude(id__in=deleted_msg_ids)
+        .select_related('sender')
+        .order_by('-timestamp')
+    )
 
     keyword_lower = keyword.lower()
-    results = []
+    page_start = (page - 1) * page_size
+    page_end = page_start + page_size
+    paged_results = []
+    total = 0
 
-    for msg in messages_qs:
+    for msg in messages_qs.iterator(chunk_size=200):
         f = conv_filters.get(msg.conversation_id)
         if f:
             if f['deleted_at'] and msg.timestamp <= f['deleted_at']:
@@ -1145,24 +1181,21 @@ def search_messages(req: HttpRequest):
         if msg.sender is None:
             continue
 
-        info = conv_info.get(msg.conversation_id, {})
-        results.append({
-            "message_id": msg.id,
-            "conversation_id": msg.conversation_id,
-            "conversation_name": info.get('name', ''),
-            "sender": {
-                "user_id": msg.sender.id,
-                "username": msg.sender.username,
-                "avatar": getattr(msg.sender, "avatar", "") or "",
-            },
-            "content": decrypted[:200],
-            "timestamp": msg.timestamp.isoformat(),
-        })
-
-    total = len(results)
-    start = (page - 1) * page_size
-    end = start + page_size
-    paged_results = results[start:end]
+        if page_start <= total < page_end:
+            info = conv_info.get(msg.conversation_id, {})
+            paged_results.append({
+                "message_id": msg.id,
+                "conversation_id": msg.conversation_id,
+                "conversation_name": info.get('name', ''),
+                "sender": {
+                    "user_id": msg.sender.id,
+                    "username": msg.sender.username,
+                    "avatar": _sender_avatar_value(msg.sender, include_avatars),
+                },
+                "content": decrypted[:200],
+                "timestamp": msg.timestamp.isoformat(),
+            })
+        total += 1
 
     return request_success(data={
         "results": paged_results,
