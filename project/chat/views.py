@@ -79,56 +79,103 @@ def conversation_list(req: HttpRequest):
     if req.method != "GET":
         return BAD_METHOD
 
-    user_participations = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
+    participations = list(
+        ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
+    )
+    if not participations:
+        return request_success(data=[])
 
-    # 提前获取当前用户所有已删除消息的 ID 集合（避免循环内重复查询）
-    deleted_msg_ids = set(MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True))
+    conv_ids = [p.conversation_id for p in participations]
+    part_by_conv = {p.conversation_id: p for p in participations}
+
+    deleted_msg_ids = set(
+        MessageDeletion.objects.filter(user=req.user).values_list('message_id', flat=True)
+    )
+
+    member_count_map = dict(
+        ConversationParticipant.objects.filter(conversation_id__in=conv_ids)
+        .values('conversation_id')
+        .annotate(c=Count('id'))
+        .values_list('conversation_id', 'c')
+    )
+
+    private_conv_ids = [p.conversation_id for p in participations if not p.conversation.is_group]
+    other_user_map = {}
+    if private_conv_ids:
+        for cp in (
+            ConversationParticipant.objects.filter(conversation_id__in=private_conv_ids)
+            .exclude(user=req.user)
+            .select_related('user')
+        ):
+            other_user_map[cp.conversation_id] = cp.user
+
+    friend_ids = FriendService.get_friend_ids(req.user)
+
+    def _message_visible_for_part(msg, part, *, require_active=True):
+        conv = part.conversation
+        if msg['id'] in deleted_msg_ids:
+            return False
+        if require_active and msg.get('is_deleted'):
+            return False
+        if part.deleted_at and msg['timestamp'] <= part.deleted_at:
+            return False
+        if conv.is_group and part.joined_at and msg['timestamp'] < part.joined_at:
+            return False
+        return True
+
+    last_message_by_conv = {}
+    unread_counts = {cid: 0 for cid in conv_ids}
+
+    candidate_msgs = (
+        Message.objects.filter(conversation_id__in=conv_ids)
+        .exclude(id__in=deleted_msg_ids)
+        .values('id', 'conversation_id', 'content', 'timestamp', 'sender_id', 'is_deleted')
+        .order_by('conversation_id', '-timestamp')
+        .iterator(chunk_size=500)
+    )
+
+    for msg in candidate_msgs:
+        conv_id = msg['conversation_id']
+        part = part_by_conv[conv_id]
+
+        if conv_id not in last_message_by_conv and _message_visible_for_part(msg, part, require_active=False):
+            last_message_by_conv[conv_id] = msg
+
+        if msg['sender_id'] != req.user.id and _message_visible_for_part(msg, part, require_active=True):
+            lr = part.last_read_message_id
+            if lr is None or msg['id'] > lr:
+                unread_counts[conv_id] += 1
 
     data = []
-    for part in user_participations:
+    for part in participations:
         conv = part.conversation
+        conv_id = conv.id
 
-        # 最后一条消息（排除已删除 + 排除清空时间之前的消息 + 排除入群前消息）
-        last_message_qs = conv.messages.exclude(id__in=deleted_msg_ids)
-        if part.deleted_at:
-            last_message_qs = last_message_qs.filter(timestamp__gt=part.deleted_at)
-        if conv.is_group and part.joined_at:
-            last_message_qs = last_message_qs.filter(timestamp__gte=part.joined_at)
-        last_message_info = last_message_qs.order_by('-timestamp').values('content', 'timestamp').first()
+        last_message_info = last_message_by_conv.get(conv_id)
         if last_message_info and last_message_info.get('content'):
-            last_message_info['content'] = decrypt_message(last_message_info['content'])
-
-        # 未读消息数（排除已删除 + 排除清空时间之前的消息 + 排除入群前消息）
-        base_qs = conv.messages.filter(is_deleted=False).exclude(sender_id=req.user.id).exclude(id__in=deleted_msg_ids)
-        if part.deleted_at:
-            base_qs = base_qs.filter(timestamp__gt=part.deleted_at)
-        if conv.is_group and part.joined_at:
-            base_qs = base_qs.filter(timestamp__gte=part.joined_at)
-        lr = part.last_read_message_id
-        if lr is not None:
-            unread_count = base_qs.filter(id__gt=lr).count()
-        else:
-            unread_count = base_qs.count()
+            last_message_info = {
+                'content': decrypt_message(last_message_info['content']),
+                'timestamp': last_message_info['timestamp'],
+            }
 
         conv_data = {
-            "conversation_id": conv.id,
+            "conversation_id": conv_id,
             "type": "group" if conv.is_group else "private",
             "is_pinned": part.is_pinned,
             "is_muted": part.is_muted,
-            "unread_count": unread_count,
-            "last_message": last_message_info
+            "unread_count": unread_counts.get(conv_id, 0),
+            "last_message": last_message_info,
         }
 
         if conv.is_group:
             conv_data["name"] = conv.name
             conv_data["avatar"] = conv.avatar if hasattr(conv, 'avatar') else ""
-            conv_data["member_count"] = conv.participants.count()
+            conv_data["member_count"] = member_count_map.get(conv_id, 0)
         else:
-            other_part = conv.participants.exclude(user=req.user).first()
-            if other_part is None:
+            other_user = other_user_map.get(conv_id)
+            if other_user is None:
                 continue
-            other_user = other_part.user
-            if not FriendService.are_friends(req.user, other_user):
+            if other_user.id not in friend_ids:
                 continue
             conv_data["name"] = other_user.username
             conv_data["avatar"] = other_user.avatar or ""
@@ -309,7 +356,11 @@ def delete_message(req: HttpRequest, conv_id: int, message_id: int):
 def group_manage(req: HttpRequest):
     # ---------- 获取群聊列表 ----------
     if req.method == "GET":
-        groups = Conversation.objects.filter(is_group=True, participants__user=req.user).distinct()
+        groups = (
+            Conversation.objects.filter(is_group=True, participants__user=req.user)
+            .annotate(member_count=Count('participants', distinct=True))
+            .distinct()
+        )
 
         # 批量取出这些群对应的群主 user_id
         owner_map = {
@@ -325,7 +376,7 @@ def group_manage(req: HttpRequest):
             "group_name": g.name,
             "avatar": g.avatar or "",
             "owner_id": owner_map.get(g.id),
-            "member_count": g.participants.count(),
+            "member_count": g.member_count,
             "created_at": g.created_at.isoformat(),
         } for g in groups]
 
@@ -1133,7 +1184,7 @@ def _broadcast_mute_update(conv_id: int,user_id: int,muted_until,group_name: str
 def get_unread_mentions(req: HttpRequest):
     if req.method != "GET":
         return BAD_METHOD
-    mentions = OfflineMention.objects.filter(user=req.user, is_read=False).select_related('message')
+    mentions = OfflineMention.objects.filter(user=req.user, is_read=False).select_related('message__sender')
     data = []
     for m in mentions:
         data.append({
@@ -1168,10 +1219,15 @@ def my_invitations(req: HttpRequest):
     if req.method != 'GET':
         return BAD_METHOD
 
-    invitations = GroupInvitation.objects.filter(
-        invitee=req.user,
-        status='pending'
-    ).select_related('inviter', 'group').order_by('-created_at')
+    invitations = (
+        GroupInvitation.objects.filter(
+            invitee=req.user,
+            status='pending'
+        )
+        .select_related('inviter', 'group')
+        .annotate(member_count=Count('group__participants', distinct=True))
+        .order_by('-created_at')
+    )
 
     data = [
         {
@@ -1179,7 +1235,7 @@ def my_invitations(req: HttpRequest):
             "group": {
                 "group_id": inv.group.id,
                 "group_name": inv.group.name or '',
-                "member_count": inv.group.participants.count(),
+                "member_count": inv.member_count,
             },
             "inviter": {
                 "user_id": inv.inviter.id,

@@ -172,3 +172,16 @@ class FriendService:
             Q(from_user=user2, to_user=user1),
             status='accepted'
         ).exists()
+
+    @staticmethod
+    def get_friend_ids(user):
+        """一次查询返回当前用户的所有好友 ID 集合，用于批量校验。"""
+        friendships = Friendship.objects.filter(
+            Q(from_user=user) | Q(to_user=user),
+            status='accepted',
+        ).values_list('from_user_id', 'to_user_id')
+        friend_ids = set()
+        uid = user.id
+        for from_id, to_id in friendships:
+            friend_ids.add(to_id if from_id == uid else from_id)
+        return friend_ids

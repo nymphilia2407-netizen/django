@@ -298,7 +298,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             return True
 
         # 私聊：获取对方用户
-        participants = list(conversation.participants.exclude(user=self.user))
+        participants = list(conversation.participants.exclude(user=self.user).select_related('user'))
         if not participants:
             # 没有对方（异常情况），不允许发送
             return False

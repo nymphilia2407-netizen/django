@@ -31,6 +31,10 @@ class ConversationParticipant(models.Model):
 
     class Meta:
         unique_together=('conversation','user')
+        indexes=[
+            models.Index(fields=['user','conversation']),
+            models.Index(fields=['conversation','user']),
+        ]
 
 class Message(models.Model):
     """聊天记录"""
@@ -42,6 +46,12 @@ class Message(models.Model):
     is_deleted=models.BooleanField(default=False) # 逻辑删除
     reply_count=models.PositiveIntegerField(default=0)
     mentioned_users = JSONField(default=list, blank=True, verbose_name='被@的用户ID列表')
+
+    class Meta:
+        indexes=[
+            models.Index(fields=['conversation','-timestamp']),
+            models.Index(fields=['conversation','is_deleted','-timestamp']),
+        ]
 
 class GroupAnnouncement(models.Model):
     """群公告"""
@@ -75,6 +85,9 @@ class MessageDeletion(models.Model):
 
     class Meta:
         unique_together = ('message', 'user')  # 每个用户对每条消息只能删除一次
+        indexes=[
+            models.Index(fields=['user','message']),
+        ]
 
 class OfflineMention(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='offline_mentions')
@@ -84,3 +97,6 @@ class OfflineMention(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes=[
+            models.Index(fields=['user','is_read']),
+        ]
