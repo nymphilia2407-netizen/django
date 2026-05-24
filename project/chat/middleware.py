@@ -5,22 +5,19 @@ from django.contrib.auth.models import AnonymousUser
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
 from utils.utils_jwt import check_jwt_token
+from utils.jwt_user import get_user_by_id_cached
 
 User = get_user_model()
 
 
 @database_sync_to_async
 def get_user(user_id):
-    try:
-        user = User.objects.get(id=user_id)
-
-        # 检查用户是否激活
-        if not user.is_active:
-            return AnonymousUser()
-
-        return user
-    except User.DoesNotExist:
+    user = get_user_by_id_cached(user_id)
+    if user is None:
         return AnonymousUser()
+    if not user.is_active:
+        return AnonymousUser()
+    return user
 
 
 class JWTAuthMiddleware(BaseMiddleware):

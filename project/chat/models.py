@@ -41,6 +41,7 @@ class Message(models.Model):
     conversation=models.ForeignKey(Conversation,on_delete=models.CASCADE,related_name='messages')
     sender=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.SET_NULL,null=True)
     content=models.TextField()
+    content_search=models.TextField(blank=True,default="",verbose_name='明文搜索索引（不加密）')
     timestamp=models.DateTimeField(auto_now_add=True)
     reply_to=models.ForeignKey('self',on_delete=models.SET_NULL,null=True,blank=True,related_name='replies')
     is_deleted=models.BooleanField(default=False) # 逻辑删除

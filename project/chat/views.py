@@ -13,6 +13,7 @@ from utils.utils_encrypt import decrypt_message
 from utils.utils_request import BAD_METHOD,request_failed,request_success
 from utils.utils_require import CheckRequire,require
 from utils.utils_jwt import check_jwt_token
+from utils.jwt_user import get_user_by_id_cached
 
 from .avatar_payload import compact_inline_avatar
 from .models import Conversation, ConversationParticipant, Message, GroupAnnouncement, GroupInvitation, MessageDeletion, OfflineMention
@@ -65,11 +66,11 @@ def jwt_required(view_func):
         if not payload:
             return JsonResponse({"code": 2,"info": "Invalid or expired JWT"},status=401)
         
-        try:
-            req.user=User.objects.get(id=payload['user_id'])
-            return view_func(req,*args,**kwargs)
-        except User.DoesNotExist:
+        user = get_user_by_id_cached(payload['user_id'])
+        if user is None:
             return JsonResponse({"code": 2,"info": "User not found"},status=401)
+        req.user = user
+        return view_func(req,*args,**kwargs)
     return wrapper
 
 @csrf_exempt
@@ -1313,7 +1314,17 @@ def search_messages(req: HttpRequest):
     # 搜索永不内联头像；count_total=0 时凑满一页即停止扫描（聊天窗快速搜索）
     count_total = str(req.GET.get('count_total', '1')).strip().lower() not in ('0', 'false', 'no')
 
-    participant_convs = ConversationParticipant.objects.filter(user=req.user).select_related('conversation')
+    participant_convs = list(ConversationParticipant.objects.filter(user=req.user).select_related('conversation'))
+
+    private_conv_ids = [p.conversation_id for p in participant_convs if not p.conversation.is_group]
+    other_user_map = {}
+    if private_conv_ids:
+        for cp in (
+            ConversationParticipant.objects.filter(conversation_id__in=private_conv_ids)
+            .exclude(user=req.user)
+            .select_related('user')
+        ):
+            other_user_map[cp.conversation_id] = cp.user
 
     conv_info = {}
     conv_filters = {}
@@ -1322,8 +1333,8 @@ def search_messages(req: HttpRequest):
         if conv.is_group:
             conv_name = conv.name or ''
         else:
-            other_part = conv.participants.exclude(user=req.user).select_related('user').first()
-            conv_name = other_part.user.username if other_part else ''
+            other_user = other_user_map.get(conv.id)
+            conv_name = other_user.username if other_user else ''
         conv_info[conv.id] = {
             'name': conv_name,
             'is_group': conv.is_group,
@@ -1343,13 +1354,13 @@ def search_messages(req: HttpRequest):
         Message.objects.filter(
             conversation_id__in=conv_ids,
             is_deleted=False,
+            content_search__icontains=keyword,
         )
         .exclude(id__in=deleted_msg_ids)
         .select_related('sender')
         .order_by('-timestamp')
     )
 
-    keyword_lower = keyword.lower()
     page_start = (page - 1) * page_size
     page_end = page_start + page_size
     paged_results = []
@@ -1370,9 +1381,9 @@ def search_messages(req: HttpRequest):
             if f['joined_at'] and msg.timestamp < f['joined_at']:
                 continue
 
-        decrypted = decrypt_message(msg.content) if msg.content else ''
-        if keyword_lower not in decrypted.lower():
-            continue
+        preview = msg.content_search or ''
+        if not preview and msg.content:
+            preview = decrypt_message(msg.content)
 
         if msg.sender is None:
             continue
@@ -1387,7 +1398,7 @@ def search_messages(req: HttpRequest):
                     "user_id": msg.sender.id,
                     "username": msg.sender.username,
                 },
-                "content": decrypted[:200],
+                "content": preview[:200],
                 "timestamp": msg.timestamp.isoformat(),
             })
             if not count_total and page == 1 and len(paged_results) >= page_size:

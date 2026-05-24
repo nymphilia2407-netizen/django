@@ -9,6 +9,7 @@ from chat.ws_notify import broadcast_friend_request
 from utils.utils_request import BAD_METHOD, request_failed, request_success
 from utils.utils_require import CheckRequire, require
 from utils.utils_jwt import check_jwt_token
+from utils.jwt_user import get_user_by_id_cached
 
 from django.contrib.auth import get_user_model
 from .services.friend_service import FriendService
@@ -27,9 +28,8 @@ def jwt_required(view_func):
         if payload is None:
             return request_failed(2, "Invalid or expired JWT", 401)
 
-        try:
-            user = User.objects.get(id=payload["user_id"])
-        except User.DoesNotExist:
+        user = get_user_by_id_cached(payload["user_id"])
+        if user is None:
             return request_failed(3, "User not found", 403)
 
         req.user = user

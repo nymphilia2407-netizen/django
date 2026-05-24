@@ -341,7 +341,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
             message = Message.objects.create(
                 conversation=conversation,
                 sender=self.user,
-                content=encrypted_content,   # 存储密文
+                content=encrypted_content,
+                content_search=content,
                 reply_to=reply_to_msg,
                 mentioned_users=mentioned_user_ids
             )
