@@ -3,6 +3,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Q
 
+from chat.presence import get_online_status_map
 from chat.ws_notify import broadcast_friend_request
 
 from utils.utils_request import BAD_METHOD, request_failed, request_success
@@ -44,13 +45,16 @@ def get_friend_list(req: HttpRequest):
         return BAD_METHOD
 
     friends_data = FriendService.get_friends(req.user)
+    friend_ids = [item["user"].id for item in friends_data]
+    status_map = get_online_status_map(friend_ids)
 
     data = [
         {
             "user_id": item["user"].id,
             "username": item["user"].username,
             "avatar": (item["user"].avatar or ""),
-            "tag": item["tag"]
+            "tag": item["tag"],
+            "status": status_map.get(item["user"].id, "offline"),
         }
         for item in friends_data
     ]

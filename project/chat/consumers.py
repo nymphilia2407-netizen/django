@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from .avatar_payload import compact_inline_avatar
 from .models import Message, Conversation, ConversationParticipant
+from .presence import mark_connected, mark_disconnected, notify_friends_presence_change
 from friends.services.friend_service import FriendService
 from utils.utils_encrypt import encrypt_message, decrypt_message   # 新增导入
 
@@ -38,6 +39,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         await self.accept()
 
+        went_online = await database_sync_to_async(mark_connected)(self.user.id)
+        if went_online:
+            await database_sync_to_async(notify_friends_presence_change)(self.user.id, "online")
+
         await self.send(text_data=json.dumps({
             "type": "init",
             "data": {
@@ -51,6 +56,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         for group in getattr(self, "room_groups", []):
             await self.channel_layer.group_discard(group, self.channel_name)
+
+        if getattr(self, "user", None) and self.user.is_authenticated:
+            went_offline = await database_sync_to_async(mark_disconnected)(self.user.id)
+            if went_offline:
+                await database_sync_to_async(notify_friends_presence_change)(self.user.id, "offline")
 
     async def receive(self, text_data):
         try:
@@ -230,6 +240,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "data": event.get("payload", {})
         }))
 
+    async def presence_update(self, event):
+        await self.send(text_data=json.dumps({
+            "type": "presence_update",
+            "data": event.get("payload", {}),
+        }))
+
     # ======================
     # 数据库操作
     # ======================
@@ -366,9 +382,24 @@ class FriendNotificationConsumer(AsyncWebsocketConsumer):
         await self.channel_layer.group_add(self.user_group, self.channel_name)
         await self.accept()
 
+        went_online = await database_sync_to_async(mark_connected)(self.user.id)
+        if went_online:
+            await database_sync_to_async(notify_friends_presence_change)(self.user.id, "online")
+
     async def disconnect(self, close_code):
         if hasattr(self, "user_group"):
             await self.channel_layer.group_discard(self.user_group, self.channel_name)
+
+        if getattr(self, "user", None) and not self.user.is_anonymous:
+            went_offline = await database_sync_to_async(mark_disconnected)(self.user.id)
+            if went_offline:
+                await database_sync_to_async(notify_friends_presence_change)(self.user.id, "offline")
+
+    async def presence_update(self, event):
+        await self.send(text_data=json.dumps({
+            "type": "presence_update",
+            "data": event.get("payload", {}),
+        }))
 
     async def friend_request_notification(self, event):
         """
